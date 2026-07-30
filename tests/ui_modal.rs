@@ -134,6 +134,11 @@ fn el_borrado_permanente_de_muchos_avisa_cuantos_quedan_fuera_de_la_lista() {
 // terminal) el propio `Wrap` parte esa línea entre esas dos palabras, así
 // que nunca aparecen contiguas aunque quepan enteras. Cualquiera de las dos
 // que falte es la misma señal: la fórmula ingenua las deja fuera del todo.
+//
+// Desde que la ayuda tiene sección «Salir», la última línea del cuadro es la
+// de Ctrl-C, así que se vigilan las dos: la del borrado permanente (que es la
+// que se recortaba) y la última de verdad. Añadir texto a `AYUDA` sin mirar
+// esta aserción es exactamente cómo se vuelve a empujar algo fuera del cuadro.
 #[test]
 fn la_ayuda_cabe_entera_en_una_terminal_normal() {
     let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
@@ -142,6 +147,23 @@ fn la_ayuda_cabe_entera_en_una_terminal_normal() {
     let out = texto(&t);
     assert!(out.contains("borrado"), "se recortó la ayuda: {out}");
     assert!(out.contains("permanente"), "se recortó la ayuda: {out}");
+    assert!(out.contains("^c"), "la última línea de la ayuda quedó fuera del cuadro: {out}");
+    assert!(
+        out.contains("cualquier modo"),
+        "la última línea de la ayuda quedó fuera del cuadro: {out}"
+    );
+}
+
+/// La ayuda es el único sitio donde se aprende que la barra de progreso no
+/// secuestra la aplicación: si esa línea desaparece, el arreglo existe pero
+/// nadie se entera.
+#[test]
+fn la_ayuda_dice_que_se_puede_salir_con_una_operacion_en_curso() {
+    let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
+
+    let out = texto(&t);
+    assert!(out.contains("con una operación en curso"), "{out}");
 }
 
 // Una terminal realmente angosta y baja no tiene sitio para el texto

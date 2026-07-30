@@ -131,8 +131,8 @@ Idénticos a los que enseña `?` dentro de la aplicación (`^x` significa Ctrl+x
 | `S` | invertir el orden actual |
 | `R` | recargar la carpeta actual desde el disco |
 | `?` | abrir la ayuda |
-| `q` | salir |
-| `^c` | salir desde donde sea (también con una operación en curso) |
+| `q` | salir (también con una operación en curso) |
+| `^c` | salir desde cualquier modo |
 
 **Buscar**
 
@@ -182,10 +182,12 @@ nueva en el modal de progreso — el tamaño de una tarea propia, no el de un
 retoque.
 
 Lo que sí funciona con la barra puesta es **salir**: `q` y `^c` cierran la
-aplicación en cualquier momento. No es una cancelación —lo que la operación
-llevara hecho se queda hecho, y lo que le faltaba no se hace—, es la salida
-de emergencia para cuando el hilo se atasca contra un volumen de red o un
-árbol enorme. Sin ella, la única forma de recuperar la terminal era matar el
+aplicación en cualquier momento, y la propia barra de estado lo recuerda
+(«trabajando… · q salir») porque una operación larga se parece demasiado a
+una aplicación colgada. No es una cancelación —lo que la operación llevara
+hecho se queda hecho, y lo que le faltaba no se hace—, es la salida de
+emergencia para cuando el hilo se atasca contra un volumen de red o un árbol
+enorme. Sin ella, la única forma de recuperar la terminal era matar el
 proceso desde otra.
 
 **Cuando el disco cambia bajo los pies.** Si la carpeta que se está mirando

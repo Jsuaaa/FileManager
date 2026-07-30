@@ -66,6 +66,31 @@ fn durante_una_operacion_en_curso_no_promete_confirmar_ni_cancelar() {
     assert!(!out.contains("cancelar"), "ni que cancelar: {out}");
 }
 
+/// La otra mitad de la pista anterior: lo que la barra no puede es callarse
+/// lo único que sí responde. Con la barra de progreso puesta la aplicación
+/// parece colgada, y quien no sabe que `q` sigue respondiendo mata el proceso
+/// desde otra terminal — que es exactamente lo que se arregló al permitir
+/// salir durante una operación. Decirlo solo en el README no sirve: nadie va
+/// a leerlo mientras mira una copia que no avanza.
+#[test]
+fn durante_una_operacion_en_curso_dice_que_q_sale() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+
+    let (tx, _rx) = unbounded();
+    let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+    app.mode = Mode::Modal(Modal::Progress {
+        label: "Moviendo 1 elemento…".to_string(),
+        done: 0,
+        total: 0,
+    });
+
+    let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
+    t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
+    let out = texto(&t);
+    assert!(out.contains("q salir"), "la barra tiene que decir que «q» sale: {out}");
+}
+
 #[test]
 fn indica_cuantos_hay_marcados() {
     let d = TempDir::new().unwrap();

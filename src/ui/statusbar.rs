@@ -31,7 +31,10 @@ pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
         // nada (`App::on_key_modal` los ignora en `Modal::Progress`): ni se
         // puede confirmar algo que ya se está ejecutando, ni cancelarlo
         // todavía, así que la pista no puede prometer ninguna de las dos.
-        Mode::Modal(Modal::Progress { .. }) => "trabajando…",
+        // Lo que sí responde es `q`, y tiene que decirlo: una operación larga
+        // se ve igual que una aplicación colgada, y quien no sabe que hay una
+        // tecla que contesta acaba matando el proceso desde otra terminal.
+        Mode::Modal(Modal::Progress { .. }) => "trabajando… · q salir",
         Mode::Modal(_) => "enter confirmar · esc cancelar",
         Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
     };

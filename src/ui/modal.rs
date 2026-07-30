@@ -162,13 +162,20 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
     }
 }
 
+// Salir tiene sección propia y va la última: `q` responde también con una
+// operación en curso —que es cuando de verdad hace falta saberlo, porque la
+// barra de progreso se parece mucho a una aplicación colgada— y Ctrl-C sale
+// desde cualquier modo. Por eso `q salir` ya no cuelga de la fila de «Vista»:
+// estaría dicho dos veces y en el sitio menos útil.
 const AYUDA: &str = "\
 Navegar   j k ↑↓  mover        h l ←→  salir/entrar   enter  abrir
           g G     inicio/fin   ^d ^u   media página   ~      ir a home
 Vista     .       ocultos      s       ordenar        S      invertir
-          R       recargar     ?       ayuda          q      salir
+          R       recargar     ?       ayuda
 Buscar    /       buscar (* al principio = recursivo)
           n N     siguiente / anterior coincidencia
 Marcar    espacio marcar       ^a      marcar todo    esc    limpiar
 Operar    r       renombrar    x       cortar         p      pegar aquí
-          d       a la Papelera         D             borrado permanente";
+          d       a la Papelera         D             borrado permanente
+Salir     q       salir, también con una operación en curso
+          ^c      salir desde cualquier modo";
