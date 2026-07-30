@@ -1,0 +1,8 @@
+/target
+
+# Ruido de macOS en volúmenes exFAT (el T9)
+._*
+.DS_Store
+.Spotlight-V100
+.Trashes
+.fseventsd
