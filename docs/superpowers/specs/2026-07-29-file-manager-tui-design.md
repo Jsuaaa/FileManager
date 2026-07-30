@@ -354,7 +354,11 @@ cursor vuela con `j` mantenido.
 
 - Directorio → listado de sus hijos con el mismo formato de la columna central.
 - Texto → primeras líneas que quepan. La detección lee los primeros 8 KB y decide binario si
-  hay bytes nulos o el contenido no es UTF-8 válido.
+  hay bytes nulos o el contenido contiene bytes UTF-8 **inválidos**. Es imprescindible
+  distinguir «inválido» de «cortado»: el corte de 8 KB cae en cualquier sitio, incluso en
+  mitad de un carácter multibyte, y una secuencia truncada al final del buffer sigue siendo
+  texto. `Utf8Error::error_len()` devuelve `None` exactamente en ese caso. Sin esta
+  distinción, cualquier archivo con acentos se muestra como binario según su longitud.
 - Binario → panel de metadatos: tipo por extensión, tamaño, fecha y permisos.
 - Archivo vacío → `(vacío)`.
 - Sin permiso de lectura → mensaje explicativo, no un error críptico.

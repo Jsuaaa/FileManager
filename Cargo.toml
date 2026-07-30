@@ -3,6 +3,10 @@ name = "FileManager"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "fm"
+path = "src/lib.rs"
+
 [[bin]]
 name = "fm"
 path = "src/main.rs"
@@ -10,7 +14,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0.104"
 crossbeam-channel = "0.5.16"
-crossterm = "0.29.0"
 dirs = "6.0.0"
 ignore = "0.4.31"
 jiff = "0.2.35"

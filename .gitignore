@@ -6,3 +6,14 @@
 .Spotlight-V100
 .Trashes
 .fseventsd
+
+# Los tests entre volúmenes anclan un TempDir en la raíz del repositorio (es
+# la única forma de tener origen y destino en discos distintos). Si la suite
+# muere de golpe, el directorio se queda sin borrar.
+.tmp*
+
+# Workspace de la skill SDD (scratch)
+.superpowers/
+
+# Worktrees de agentes
+.claude/
