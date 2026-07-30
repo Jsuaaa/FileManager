@@ -132,6 +132,10 @@ pub struct App {
     pub last_query: Option<String>,
     pub search: Option<RecursiveSearch>,
     pub icons: bool,
+    /// Si es `false`, `enter()` no entrega los archivos a la aplicación por
+    /// defecto del sistema. Los tests lo apagan: una suite no debe abrir
+    /// ventanas en el escritorio de quien la ejecuta.
+    pub open_files: bool,
     /// Contador para animar el spinner.
     pub frame: usize,
     /// Filas visibles de la columna central.
@@ -160,6 +164,7 @@ impl App {
             last_query: None,
             search: None,
             icons,
+            open_files: true,
             frame: 0,
             viewport: 20,
             tx,
@@ -308,13 +313,14 @@ impl App {
     pub fn enter(&mut self) {
         let Some(e) = self.selected() else { return };
         let (path, nombre, es_dir) = (e.path.clone(), e.name.clone(), e.is_dir());
-        // `Enter` cierra el momento de selección: o se cambia de carpeta —y las
-        // marcas de la que se deja ya no aplican— o el archivo pasa a manos de
-        // otra aplicación. En ambos casos las marcas dejan de tener sentido.
-        self.marks.clear();
         if es_dir {
+            // Las marcas las limpia `goto`: cambiar de directorio es lo único
+            // que las invalida. Abrir un archivo con la aplicación de macOS no
+            // cambia de directorio, así que la rama de abajo no las toca.
             self.goto(path);
-        } else if let Err(err) = open::that(&path) {
+        } else if self.open_files
+            && let Err(err) = open::that(&path)
+        {
             self.toast(format!("No se pudo abrir «{nombre}»: {err}"), Severity::Warn);
         }
     }

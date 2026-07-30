@@ -20,7 +20,11 @@ fn tecla(c: char) -> AppEvent {
 #[allow(clippy::ptr_arg)]
 fn app_en(dir: &PathBuf) -> App {
     let (tx, _rx) = unbounded();
-    App::new(dir.clone(), false, tx).unwrap()
+    let mut app = App::new(dir.clone(), false, tx).unwrap();
+    // Los tests no abren aplicaciones del sistema: entrar sobre un archivo
+    // lanzaría una ventana en el escritorio de quien ejecuta la suite.
+    app.open_files = false;
+    app
 }
 
 fn arbol() -> TempDir {
@@ -82,6 +86,11 @@ fn marcar_y_limpiar_afecta_a_los_objetivos_de_las_operaciones() {
     app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)));
     assert_eq!(app.marks.len(), 2);
     assert_eq!(app.targets().len(), 2);
+
+    // Tras dos espacios el cursor bajó hasta "a.txt", que es un archivo: subimos
+    // para que la `l` de abajo entre en una carpeta y no abra un archivo.
+    app.on_event(tecla('k'));
+    assert!(app.selected().unwrap().is_dir(), "la `l` tiene que caer sobre una carpeta");
 
     app.on_event(tecla('l'));
     assert!(app.marks.is_empty(), "las marcas se limpian al cambiar de carpeta");
