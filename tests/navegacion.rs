@@ -96,6 +96,26 @@ fn marcar_y_limpiar_afecta_a_los_objetivos_de_las_operaciones() {
     assert!(app.marks.is_empty(), "las marcas se limpian al cambiar de carpeta");
 }
 
+// La otra mitad de la frontera que vigila el test de arriba: limpiar marcas es
+// cosa exclusiva de `goto()`, así que abrir un archivo no las toca.
+#[test]
+fn abrir_un_archivo_no_limpia_las_marcas_ni_cambia_de_carpeta() {
+    let d = arbol();
+    // `app_en` deja `open_files` en false: esto no lanza ninguna aplicación.
+    let mut app = app_en(&d.path().to_path_buf());
+
+    app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)));
+    app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)));
+    assert_eq!(app.marks.len(), 2);
+    assert!(!app.selected().unwrap().is_dir(), "el cursor quedó sobre a.txt");
+
+    let cwd_antes = app.cwd.clone();
+    app.on_event(tecla('l'));
+
+    assert_eq!(app.marks.len(), 2, "abrir un archivo NO limpia las marcas");
+    assert_eq!(app.cwd, cwd_antes, "ni cambia de directorio");
+}
+
 // Añadido sobre los cinco del brief: el anclaje del cursor al reordenar es el
 // punto de diseño con más peso de la tarea y ninguno de los otros lo toca.
 #[test]
