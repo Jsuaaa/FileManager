@@ -11,7 +11,8 @@ use crate::fs::entry::{Entry, EntryKind};
 pub const ACCENT: Color = Color::Cyan;
 pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const GB: u64 = 1024 * 1024 * 1024;
+const MB: u64 = 1024 * 1024;
+const GB: u64 = 1024 * MB;
 
 pub fn entry_style(e: &Entry, marked: bool) -> Style {
     let base = match e.kind {
@@ -25,10 +26,15 @@ pub fn entry_style(e: &Entry, marked: bool) -> Style {
     if marked { base.bg(Color::Rgb(60, 55, 20)) } else { base }
 }
 
+/// Gris por debajo de 100 MB (lo normal, no merece atención), color por
+/// defecto de 100 MB a 1 GB (ya pesa, pero no es motivo de alarma), amarillo
+/// de 1 GB a 10 GB y rojo de ahí en adelante: así las carpetas pesadas saltan
+/// a la vista sin necesidad de ordenar.
 pub fn size_style(bytes: Option<u64>) -> Style {
     match bytes {
         Some(b) if b >= 10 * GB => Style::new().fg(Color::Red),
         Some(b) if b >= GB => Style::new().fg(Color::Yellow),
+        Some(b) if b >= 100 * MB => Style::new().fg(Color::Reset),
         _ => Style::new().fg(Color::DarkGray),
     }
 }
@@ -96,6 +102,29 @@ mod tests {
         assert_eq!(size_style(Some(2 * 1024 * 1024 * 1024)).fg, Some(Color::Yellow));
         assert_eq!(size_style(Some(20 * 1024 * 1024 * 1024)).fg, Some(Color::Red));
         assert_eq!(size_style(None).fg, Some(Color::DarkGray));
+    }
+
+    // Finding 3: el spec pide gris por debajo de 100 MB, amarillo por encima
+    // de 1 GB y rojo por encima de 10 GB. El código no tenía banda de 100 MB:
+    // el gris llegaba hasta 1 GB. Se fija cada frontera exacta —justo debajo
+    // y justo en el corte— para que ningún futuro cambio la vuelva a mover
+    // sin que un test se entere.
+    #[test]
+    fn el_color_del_tamano_respeta_las_fronteras_exactas_del_spec() {
+        const MB: u64 = 1024 * 1024;
+        const GB: u64 = 1024 * MB;
+
+        // Por debajo de 100 MB: gris.
+        assert_eq!(size_style(Some(100 * MB - 1)).fg, Some(Color::DarkGray));
+        // De 100 MB (inclusive) a 1 GB: ya no es gris —esa es justo la banda
+        // que faltaba— ni tampoco amarillo todavía.
+        assert_eq!(size_style(Some(100 * MB)).fg, Some(Color::Reset));
+        assert_eq!(size_style(Some(GB - 1)).fg, Some(Color::Reset));
+        // De 1 GB (inclusive) a 10 GB: amarillo.
+        assert_eq!(size_style(Some(GB)).fg, Some(Color::Yellow));
+        assert_eq!(size_style(Some(10 * GB - 1)).fg, Some(Color::Yellow));
+        // 10 GB (inclusive) en adelante: rojo.
+        assert_eq!(size_style(Some(10 * GB)).fg, Some(Color::Red));
     }
 
     #[test]

@@ -154,3 +154,18 @@ fn la_ayuda_degrada_sin_panico_en_una_terminal_diminuta() {
     let out = texto(&t);
     assert!(out.contains("Atajos"), "el título debe verse aunque el resto no quepa: {out}");
 }
+
+// `total` se mide con `tree_bytes` antes de que la copia arranque; si un
+// archivo crece mientras tanto, `done` puede terminar superando a `total`.
+// Sin un tope, el porcentaje pasa de 100 y "░".repeat(40 - llenas) hace
+// panic por desbordamiento de `usize` en cuanto `done` supera a `total` en
+// más de un ~3 %.
+#[test]
+fn el_progreso_no_entra_en_panico_si_done_supera_a_total() {
+    let modal = Modal::Progress { label: "Copiando".into(), done: 1050, total: 1000 };
+    let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
+
+    let out = texto(&t);
+    assert!(out.contains("100%"), "el porcentaje se topa en 100, no sigue subiendo: {out}");
+}

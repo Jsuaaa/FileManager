@@ -128,7 +128,12 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
             pintar(frame, area, title, Severity::Danger, cuerpo, 60);
         }
         Modal::Progress { label, done, total } => {
-            let pct = if *total == 0 { 0 } else { done * 100 / total };
+            // `total` se mide con `tree_bytes` antes de que la copia
+            // arranque; si un archivo crece mientras tanto, `done` puede
+            // terminar superando a `total`. Sin el tope a 100, `pct` se va
+            // por encima de 100 y "░".repeat(40 - llenas) hace panic por
+            // desbordamiento en cuanto la sobra pasa de un ~3 %.
+            let pct = if *total == 0 { 0 } else { (done * 100 / total).min(100) };
             let llenas = (pct as usize * 40) / 100;
             let cuerpo = vec![
                 Line::raw(label.clone()),

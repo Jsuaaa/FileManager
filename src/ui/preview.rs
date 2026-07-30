@@ -61,15 +61,29 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
     };
     buf.truncate(n);
 
-    // Un byte nulo o UTF-8 inválido: no es texto, y leerlo como tal ensuciaría
-    // la terminal con caracteres de control.
-    let binario = buf.contains(&0) || std::str::from_utf8(&buf).is_err();
-    if binario {
-        let kind = match entry.extension().as_str() {
-            "" => "binario".to_string(),
-            ext => format!("archivo {}", ext.to_uppercase()),
-        };
-        return Preview::Binary { kind, len: entry.len, modified: entry.modified, mode: entry.mode };
+    // Un byte nulo: no es texto, y leerlo como tal ensuciaría la terminal con
+    // caracteres de control.
+    if buf.contains(&0) {
+        return preview_binaria(entry);
+    }
+
+    // El corte de SNIFF puede caer en medio de un carácter multibyte (una
+    // tilde, una eñe...): eso sigue siendo texto válido, solo que truncado, y
+    // no hay que confundirlo con UTF-8 de verdad inválido. `error_len()` es
+    // la forma de distinguirlos: da `None` exactamente cuando el error es un
+    // fin de entrada inesperado (el arranque de una secuencia que una
+    // continuación posterior —nunca leída, porque cayó tras el corte—
+    // habría completado), y `Some` cuando la secuencia ya es inválida con los
+    // bytes que hay.
+    match std::str::from_utf8(&buf) {
+        Ok(_) => {}
+        Err(e) if e.error_len().is_none() => {
+            // Esos bytes finales incompletos no se pueden reconstruir con lo
+            // que se leyó: se descartan, en vez de mostrarse como el "�" de
+            // reemplazo de `from_utf8_lossy`.
+            buf.truncate(e.valid_up_to());
+        }
+        Err(_) => return preview_binaria(entry),
     }
 
     let texto = String::from_utf8_lossy(&buf);
@@ -80,6 +94,16 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
             .map(|l| l.replace('\t', "    "))
             .collect(),
     )
+}
+
+/// El panel de metadatos que sustituye al contenido cuando `entry` no se
+/// puede (o no se debe) mostrar como texto.
+fn preview_binaria(entry: &Entry) -> Preview {
+    let kind = match entry.extension().as_str() {
+        "" => "binario".to_string(),
+        ext => format!("archivo {}", ext.to_uppercase()),
+    };
+    Preview::Binary { kind, len: entry.len, modified: entry.modified, mode: entry.mode }
 }
 
 /// Como [`compute`], pero a partir de una ruta suelta en vez de una `Entry`
@@ -143,13 +167,18 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
                 } else {
                     format::size(e.len)
                 };
+                // El mismo valor que se acaba de formatear arriba: el peso
+                // recursivo para carpetas (`e.len` es el tamaño del propio
+                // inodo, irrelevante) y el tamaño de archivo para el resto.
+                // Igual que `fila()` en `ui::panes`.
+                let bytes = if e.is_dir() { app.sizes.get(&e.path).bytes() } else { Some(e.len) };
                 Line::from(vec![
                     Span::styled(
                         format::truncate_right(&e.name, disponible.saturating_sub(10)),
                         theme::entry_style(e, false),
                     ),
                     Span::raw("  "),
-                    Span::styled(peso, theme::size_style(Some(e.len))),
+                    Span::styled(peso, theme::size_style(bytes)),
                 ])
             })
             .collect(),
@@ -254,5 +283,110 @@ mod tests {
             compute_path(&fantasma, &ListOptions::default(), 10),
             Preview::Denied
         ));
+    }
+
+    // Finding 1: un carácter multibyte partido justo por el corte de SNIFF
+    // (8 KB) seguía siendo texto UTF-8 válido, pero `from_utf8(&buf).is_err()`
+    // no distinguía "truncado a mitad de carácter" de "de verdad inválido", así
+    // que cualquier .txt cuya tilde cayera justo ahí se veía como binario. Con
+    // acentos —la mayoría de los archivos, en español— esto podía depender solo
+    // de la longitud del archivo.
+    #[test]
+    fn un_texto_valido_no_se_confunde_con_binario_si_el_corte_de_8kb_parte_un_caracter() {
+        let d = TempDir::new().unwrap();
+        // Reproduce el caso reportado: un .txt de 8212 bytes cuya única tilde
+        // queda partida por el corte de lectura de 8 KB (SNIFF). El primer
+        // byte de "é" es el byte en la posición SNIFF-1 (el último que se
+        // lee); su continuación cae en la posición SNIFF, la primera que se
+        // queda fuera del sniff.
+        let relleno = "a".repeat(SNIFF - 1);
+        let mut contenido = format!("{relleno}é");
+        // Relleno inerte tras el corte: nunca se lee (el sniff se detiene en
+        // SNIFF bytes), solo reproduce el tamaño exacto del informe por si
+        // algún día `entry.len` entra en el cálculo.
+        contenido.push_str(&"x".repeat(8212 - contenido.len()));
+        assert_eq!(contenido.len(), 8212, "reproduce el tamaño exacto del informe");
+        fs::write(d.path().join("tilde.txt"), &contenido).unwrap();
+
+        let e = Entry::from_path(&d.path().join("tilde.txt")).unwrap();
+        match compute(&e, &ListOptions::default(), 500) {
+            Preview::Text(lineas) => {
+                // El carácter partido por el corte —del que solo se leyó la
+                // mitad— no se puede reconstruir con los bytes disponibles:
+                // se descarta, en vez de mostrarse como el "�" de reemplazo
+                // de `from_utf8_lossy`. Lo que sí se leyó entero (las 8191
+                // "a") tiene que sobrevivir intacto.
+                assert_eq!(lineas.len(), 1, "líneas inesperadas: {lineas:?}");
+                assert_eq!(
+                    lineas[0],
+                    "a".repeat(SNIFF - 1),
+                    "el contenido antes de la tilde partida debe conservarse íntegro y sin \
+                     carácter de reemplazo al final"
+                );
+            }
+            otro => panic!(
+                "un .txt válido en UTF-8 no debe verse como binario solo porque el corte de \
+                 8 KB parte un carácter multibyte por la mitad: {otro:?}"
+            ),
+        }
+    }
+
+    // Finding 2: al previsualizar una carpeta, el peso de cada hijo se
+    // coloreaba con `size_style(Some(e.len))` —el tamaño del propio inodo de
+    // la entrada, irrelevante en un directorio— en vez del tamaño recursivo
+    // que es lo que de verdad se muestra como peso (`size_state`). Una
+    // carpeta de 50 GB se veía gris en la vista previa y roja en la columna
+    // central, para la misma carpeta.
+    #[test]
+    fn el_peso_de_una_subcarpeta_en_la_vista_previa_se_colorea_por_su_tamano_recursivo() {
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Color;
+
+        // "grande" vive fuera de `cwd` (en un TempDir aparte) a propósito: si
+        // fuera un hijo real de `cwd`, `App::reload` la encolaría en
+        // `request_visible_sizes` y un hilo de `SizeService` calcularía su
+        // tamaño real (0, por estar vacía) en carrera con el `set` de abajo,
+        // pisándolo al azar. Aquí el único escritor de ese tamaño es el test.
+        let cwd = TempDir::new().unwrap();
+        let otro = TempDir::new().unwrap();
+        fs::create_dir(otro.path().join("grande")).unwrap();
+        let grande = Entry::from_path(&otro.path().join("grande")).unwrap();
+        // El tamaño del propio inodo de un directorio vacío es minúsculo: si
+        // el color saliera de ahí, sería gris pase lo que pase.
+        assert!(grande.len < 1024, "precondición: el inodo de la carpeta es pequeño");
+
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut app = crate::app::App::new(cwd.path().to_path_buf(), false, tx).unwrap();
+        app.sizes.set(
+            &grande.path,
+            crate::fs::sizer::SizeState::Done { bytes: 50 * 1024 * 1024 * 1024, approx: false },
+        );
+        app.preview = Preview::Dir(vec![grande]);
+
+        let mut t = ratatui::Terminal::new(TestBackend::new(60, 10)).unwrap();
+        t.draw(|f| render_preview(f, f.area(), &app)).unwrap();
+
+        let buf = t.backend().buffer();
+        let area = buf.area();
+        let filas: Vec<String> = (0..area.height)
+            .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect();
+        let (y, fila) = filas
+            .iter()
+            .enumerate()
+            .find(|(_, l)| l.contains("50 GB"))
+            .unwrap_or_else(|| panic!("no se ve el peso «50 GB» en la vista previa: {filas:?}"));
+        let celdas: Vec<char> = fila.chars().collect();
+        let buscado: Vec<char> = "50 GB".chars().collect();
+        let x = (0..=celdas.len() - buscado.len())
+            .find(|&i| celdas[i..i + buscado.len()] == buscado[..])
+            .unwrap();
+
+        assert_eq!(
+            buf[(x as u16, y as u16)].fg,
+            Color::Red,
+            "el peso de una subcarpeta debe colorearse con su tamaño recursivo (50 GB → rojo), \
+             no con el tamaño de su propio inodo: fila={fila:?}"
+        );
     }
 }
