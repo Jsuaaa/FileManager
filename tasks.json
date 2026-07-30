@@ -1,0 +1,229 @@
+{
+  "project": "fm",
+  "description": "Gestor de archivos para terminal con peso recursivo de carpetas, búsqueda fuzzy y operaciones confirmadas",
+  "generated": "2026-07-29",
+  "spec": "docs/superpowers/specs/2026-07-29-file-manager-tui-design.md",
+  "plan": "docs/superpowers/plans/2026-07-29-fm-file-manager.md",
+  "conventions": {
+    "verify": "cargo test && cargo clippy --all-targets -- -D warnings",
+    "commit_policy": "Las tareas con parallel=true NO commitean: el orquestador agrupa el commit al cerrar cada ola, para no colisionar en el índice de git.",
+    "cargo_toml": "Solo la tarea 1 (y la 8, que añade la sección [lib]) puede tocar Cargo.toml.",
+    "language": "Texto visible al usuario en español; identificadores de código en inglés."
+  },
+  "waves": [
+    { "id": "0", "tasks": [1], "parallel": false, "note": "Contrato del que dependen todas las demás tareas" },
+    { "id": "A", "tasks": [2, 3, 4, 5], "parallel": true, "note": "Núcleo puro, archivos disjuntos" },
+    { "id": "B", "tasks": [6, 7], "parallel": true, "note": "Servicios concurrentes" },
+    { "id": "C", "tasks": [8], "parallel": false, "note": "Hub de estado, un solo archivo" },
+    { "id": "D", "tasks": [9, 10, 11, 12], "parallel": true, "note": "Widgets de interfaz, archivos disjuntos" },
+    { "id": "E", "tasks": [13, 14, 15], "parallel": false, "note": "Integración sobre app.rs y pulido" }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Esqueleto compilable con toda la superficie de API",
+      "wave": "0",
+      "parallel": false,
+      "depends_on": [],
+      "commit": true,
+      "status": "pending",
+      "files": {
+        "create": [
+          "src/main.rs", "src/app.rs", "src/event.rs",
+          "src/fs/mod.rs", "src/fs/entry.rs", "src/fs/listing.rs", "src/fs/format.rs",
+          "src/fs/sizer.rs", "src/fs/search.rs", "src/fs/ops.rs",
+          "src/ui/mod.rs", "src/ui/theme.rs", "src/ui/panes.rs", "src/ui/preview.rs",
+          "src/ui/statusbar.rs", "src/ui/modal.rs"
+        ],
+        "modify": ["Cargo.toml"]
+      },
+      "produces": "Todos los tipos y firmas de «Contratos compartidos» con cuerpos todo!(). Implementado de verdad: event.rs completo, guard de terminal, panic hook, ui::render y el mínimo de App para arrancar y salir con q.",
+      "verify": ["cargo build", "cargo clippy --all-targets -- -D warnings"]
+    },
+    {
+      "id": 2,
+      "title": "Formateo de tamaños, fechas y truncado",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [1],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/format.rs"] },
+      "produces": "size, size_state, modified, mode, truncate_left, truncate_right, tilde",
+      "consumed_by": [9, 10, 11],
+      "verify": ["cargo test fs::format"]
+    },
+    {
+      "id": 3,
+      "title": "Entradas de directorio, listado y ordenación",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [1],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/entry.rs", "src/fs/listing.rs"] },
+      "produces": "Entry, EntryKind, from_dir_entry, from_path, is_dir, extension, SortKey, ListOptions, read_dir, sort_entries",
+      "consumed_by": [7, 8, 9, 10, 11],
+      "verify": ["cargo test fs::listing"]
+    },
+    {
+      "id": 4,
+      "title": "Operaciones de archivo",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [1],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/ops.rs"] },
+      "produces": "OpError, OpOutcome, Progress, validate_name, rename, move_items, trash, delete_permanent, copy_tree, is_descendant",
+      "consumed_by": [14],
+      "critical": "Fallback por ErrorKind::CrossesDevices para mover entre el T9 y el disco interno; renombrado que solo cambia capitalización mediante paso por temporal.",
+      "verify": ["cargo test fs::ops"]
+    },
+    {
+      "id": 5,
+      "title": "Tema visual",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [1],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/ui/theme.rs"] },
+      "produces": "SPINNER, entry_style, size_style, border_style, title_style, severity_style, icon",
+      "consumed_by": [2, 9, 10, 11, 12],
+      "verify": ["cargo test ui::theme"]
+    },
+    {
+      "id": 6,
+      "title": "Servicio de pesos en segundo plano",
+      "wave": "B",
+      "parallel": true,
+      "depends_on": [1],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/sizer.rs"] },
+      "produces": "SizeState, SizeService (new/request/bump_generation/get/set/invalidate/active_jobs), dir_size",
+      "consumed_by": [8, 9, 10, 11],
+      "critical": "Cancelación por generación, caché con mtime, progreso parcial, no seguir enlaces simbólicos, marcar approx cuando algo es ilegible.",
+      "verify": ["cargo test fs::sizer"]
+    },
+    {
+      "id": 7,
+      "title": "Búsqueda local y recursiva",
+      "wave": "B",
+      "parallel": true,
+      "depends_on": [1, 3],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/search.rs"] },
+      "produces": "SEARCH_PATH_LIMIT, Query, filter_local, rank_paths, RecursiveSearch",
+      "consumed_by": [13],
+      "critical": "El walker debe llevar TODOS los filtros de ignore desactivados: un archivo que existe en disco tiene que poder encontrarse.",
+      "verify": ["cargo test fs::search"]
+    },
+    {
+      "id": 8,
+      "title": "Estado de la aplicación y navegación",
+      "wave": "C",
+      "parallel": false,
+      "depends_on": [2, 3, 4, 5, 6, 7],
+      "commit": true,
+      "status": "pending",
+      "files": {
+        "modify": ["src/app.rs", "src/main.rs", "Cargo.toml"],
+        "create": ["src/lib.rs", "tests/navegacion.rs"]
+      },
+      "produces": "App completo en modo Normal, Flow, Mode, Modal, PendingAction, Severity, Toast, Cut, SearchResults",
+      "consumed_by": [9, 10, 11, 12, 13, 14, 15],
+      "critical": "Añade [lib] y src/lib.rs para que tests/ pueda importar el crate. Encolar pesos solo de lo visible. Anclar el cursor al path al reordenar por peso.",
+      "verify": ["cargo test --test navegacion", "cargo test"]
+    },
+    {
+      "id": 9,
+      "title": "Las tres columnas",
+      "wave": "D",
+      "parallel": true,
+      "depends_on": [8],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/ui/panes.rs"], "create": ["tests/ui_panes.rs"] },
+      "produces": "render_panes",
+      "verify": ["cargo test --test ui_panes"]
+    },
+    {
+      "id": 10,
+      "title": "Vista previa",
+      "wave": "D",
+      "parallel": true,
+      "depends_on": [8],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/ui/preview.rs"] },
+      "produces": "Preview, compute, render_preview",
+      "verify": ["cargo test ui::preview"]
+    },
+    {
+      "id": 11,
+      "title": "Barra de estado y toasts",
+      "wave": "D",
+      "parallel": true,
+      "depends_on": [8],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/ui/statusbar.rs"], "create": ["tests/ui_statusbar.rs"] },
+      "produces": "render_statusbar",
+      "verify": ["cargo test --test ui_statusbar"]
+    },
+    {
+      "id": 12,
+      "title": "Modales",
+      "wave": "D",
+      "parallel": true,
+      "depends_on": [8],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/ui/modal.rs"], "create": ["tests/ui_modal.rs"] },
+      "produces": "render_modal, centered",
+      "consumed_by": [14],
+      "verify": ["cargo test --test ui_modal"]
+    },
+    {
+      "id": 13,
+      "title": "Cablear la búsqueda",
+      "wave": "E",
+      "parallel": false,
+      "depends_on": [7, 8, 9, 11],
+      "commit": true,
+      "status": "pending",
+      "files": { "modify": ["src/app.rs"], "create": ["tests/busqueda.rs"] },
+      "produces": "Modo Search funcional con la regla del asterisco",
+      "critical": "El subárbol se recorre una sola vez por sesión de búsqueda; los caracteres siguientes refiltran en memoria.",
+      "verify": ["cargo test --test busqueda", "cargo test"]
+    },
+    {
+      "id": 14,
+      "title": "Cablear las operaciones y sus confirmaciones",
+      "wave": "E",
+      "parallel": false,
+      "depends_on": [4, 8, 12, 13],
+      "commit": true,
+      "status": "pending",
+      "files": { "modify": ["src/app.rs"], "create": ["tests/operaciones.rs"] },
+      "produces": "Renombrar, cortar/pegar, papelera y borrado permanente, todos tras modal",
+      "critical": "Ninguna operación toca el disco sin confirmación previa. Esc siempre cancela sin ejecutar.",
+      "verify": ["cargo test --test operaciones", "cargo test"]
+    },
+    {
+      "id": 15,
+      "title": "Pulido y documentación",
+      "wave": "E",
+      "parallel": false,
+      "depends_on": [13, 14],
+      "commit": true,
+      "status": "pending",
+      "files": { "modify": ["src/main.rs", "src/app.rs"], "create": ["README.md"] },
+      "produces": "--help, --icons, README y verificación final de la suite completa",
+      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
+    }
+  ]
+}
