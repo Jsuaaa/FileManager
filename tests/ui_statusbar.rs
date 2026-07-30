@@ -28,8 +28,8 @@ fn muestra_conteo_de_elementos_y_modo_de_orden() {
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("2 elementos"), "{out}");
-    assert!(out.contains("nombre"), "el criterio de orden activo: {out}");
+    assert!(out.contains("2 items"), "{out}");
+    assert!(out.contains("name"), "el criterio de orden activo: {out}");
 }
 
 #[test]
@@ -39,11 +39,11 @@ fn el_toast_reemplaza_los_atajos_mientras_esta_vivo() {
 
     let (tx, _rx) = unbounded();
     let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
-    app.toast("3 movidos, 1 falló", Severity::Warn);
+    app.toast("3 moved, 1 failed", Severity::Warn);
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    assert!(texto(&t).contains("3 movidos, 1 falló"));
+    assert!(texto(&t).contains("3 moved, 1 failed"));
 }
 
 /// Mientras una operación de archivo está en curso no hay nada que confirmar
@@ -57,13 +57,13 @@ fn durante_una_operacion_en_curso_no_promete_confirmar_ni_cancelar() {
 
     let (tx, _rx) = unbounded();
     let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
-    app.mode = Mode::Modal(Modal::Progress { label: "Moviendo 1 elemento…".to_string(), done: 0, total: 0 });
+    app.mode = Mode::Modal(Modal::Progress { label: "Moving 1 item…".to_string(), done: 0, total: 0 });
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
-    assert!(!out.contains("confirmar"), "no hay nada que confirmar todavía: {out}");
-    assert!(!out.contains("cancelar"), "ni que cancelar: {out}");
+    assert!(!out.contains("confirm"), "no hay nada que confirmar todavía: {out}");
+    assert!(!out.contains("cancel"), "ni que cancelar: {out}");
 }
 
 /// La otra mitad de la pista anterior: lo que la barra no puede es callarse
@@ -80,7 +80,7 @@ fn durante_una_operacion_en_curso_dice_que_q_sale() {
     let (tx, _rx) = unbounded();
     let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
     app.mode = Mode::Modal(Modal::Progress {
-        label: "Moviendo 1 elemento…".to_string(),
+        label: "Moving 1 item…".to_string(),
         done: 0,
         total: 0,
     });
@@ -88,7 +88,7 @@ fn durante_una_operacion_en_curso_dice_que_q_sale() {
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
-    assert!(out.contains("q salir"), "la barra tiene que decir que «q» sale: {out}");
+    assert!(out.contains("q quit"), "la barra tiene que decir que «q» sale: {out}");
 }
 
 /// Y la pista no puede quedarse a medio decir. Salir con una operación en
@@ -105,7 +105,7 @@ fn durante_una_operacion_en_curso_avisa_de_que_salir_deja_el_trabajo_a_medias() 
     let (tx, _rx) = unbounded();
     let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
     app.mode = Mode::Modal(Modal::Progress {
-        label: "Moviendo 1 elemento…".to_string(),
+        label: "Moving 1 item…".to_string(),
         done: 0,
         total: 0,
     });
@@ -114,7 +114,7 @@ fn durante_una_operacion_en_curso_avisa_de_que_salir_deja_el_trabajo_a_medias() 
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
     assert!(
-        out.contains("a medias"),
+        out.contains("half-done"),
         "salir no es una parada limpia y la barra tiene que avisarlo: {out}"
     );
 }
@@ -130,5 +130,5 @@ fn indica_cuantos_hay_marcados() {
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    assert!(texto(&t).contains("1 marcado"));
+    assert!(texto(&t).contains("1 marked"));
 }

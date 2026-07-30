@@ -198,7 +198,7 @@ fn la_papelera_ensena_cada_nombre_con_su_peso_y_lleva_la_accion_exacta() {
             action: PendingAction::Trash(items),
             severity,
         }) => {
-            assert_eq!(title, "Mover a la Papelera");
+            assert_eq!(title, "Move to Trash");
             assert!(matches!(severity, Severity::Warn));
             assert_eq!(items, &vec![d.path().join("a.txt")]);
             assert!(
@@ -251,7 +251,7 @@ fn se_puede_salir_con_una_operacion_en_curso() {
     let d = TempDir::new().unwrap();
     let (mut app, _rx) = app_en(d.path());
     app.mode = Mode::Modal(Modal::Progress {
-        label: "Moviendo 3 elementos…".to_string(),
+        label: "Moving 3 items…".to_string(),
         done: 1,
         total: 3,
     });
@@ -264,7 +264,7 @@ fn ctrl_c_sale_con_una_operacion_en_curso() {
     let d = TempDir::new().unwrap();
     let (mut app, _rx) = app_en(d.path());
     app.mode = Mode::Modal(Modal::Progress {
-        label: "Moviendo 3 elementos…".to_string(),
+        label: "Moving 3 items…".to_string(),
         done: 1,
         total: 3,
     });
@@ -303,7 +303,7 @@ fn escape_no_cierra_la_barra_de_progreso() {
     let d = TempDir::new().unwrap();
     let (mut app, _rx) = app_en(d.path());
     app.mode = Mode::Modal(Modal::Progress {
-        label: "Moviendo 3 elementos…".to_string(),
+        label: "Moving 3 items…".to_string(),
         done: 1,
         total: 3,
     });
@@ -343,7 +343,7 @@ fn cortar_y_pegar_mueve_a_la_carpeta_destino() {
     assert!(!d.path().join("a.txt").exists());
     assert!(app.clipboard.is_none(), "el portapapeles se vacía tras pegar");
     assert!(matches!(app.mode, Mode::Normal), "sin errores no hay informe");
-    assert_eq!(texto_del_toast(&app), "1 movido");
+    assert_eq!(texto_del_toast(&app), "1 moved");
 }
 
 #[test]
@@ -407,7 +407,7 @@ fn un_lote_a_medias_dice_exactamente_cual_fallo() {
     assert!(d.path().join("b.txt").exists(), "la que no, se queda intacta");
     assert_eq!(fs::read(d.path().join("destino/b.txt")).unwrap(), b"ocupado");
 
-    assert_eq!(texto_del_toast(&app), "1 movido, 1 falló");
+    assert_eq!(texto_del_toast(&app), "1 moved, 1 failed");
     match &app.mode {
         Mode::Modal(Modal::Report { lines, .. }) => {
             assert!(lines.iter().any(|l| l.contains("b.txt")), "nombra al que falló: {lines:?}");
@@ -437,7 +437,7 @@ fn el_resumen_de_un_lote_entero_no_menciona_fallos() {
     app.on_event(especial(KeyCode::Enter));
     completar(&mut app, &rx);
 
-    assert_eq!(texto_del_toast(&app), "2 movidos");
+    assert_eq!(texto_del_toast(&app), "2 moved");
     assert!(matches!(app.mode, Mode::Normal));
     assert_eq!(app.filtered.len(), 2, "los dos están ya en el destino recargado");
 }
@@ -472,7 +472,7 @@ fn el_borrado_permanente_exige_escribir_el_nombre_exacto() {
     app.on_event(especial(KeyCode::Enter));
     completar(&mut app, &rx);
     assert!(!d.path().join("importante.txt").exists());
-    assert_eq!(texto_del_toast(&app), "1 borrado");
+    assert_eq!(texto_del_toast(&app), "1 deleted");
 }
 
 /// Un nombre del mismo largo pero distinto no vale: la comparación es exacta,
@@ -521,7 +521,7 @@ fn escape_cancela_el_borrado_permanente() {
 /// La misma propiedad que ya vigila la Papelera (`la_papelera_ensena_cada_
 /// nombre_con_su_peso...`), pero para el borrado permanente: es la acción
 /// más destructiva de la aplicación, y con varios marcados el diálogo tenía
-/// hasta ahora un hueco de seguridad real —pedía escribir «borrar» sin decir
+/// hasta ahora un hueco de seguridad real —pedía escribir «delete» sin decir
 /// jamás qué se iba a destruir—. Cuando `D` se dispara sobre varios
 /// marcados, el diálogo tiene que nombrar cada uno con su peso, igual que ya
 /// hace la Papelera.
@@ -579,7 +579,7 @@ fn el_borrado_permanente_de_muchos_corta_la_lista_y_avisa_cuantos_faltan() {
                 body.len()
             );
             assert!(
-                body.last().is_some_and(|l| l.contains("más")),
+                body.last().is_some_and(|l| l.contains("more")),
                 "y dice cuántos quedan fuera: {body:?}"
             );
         }
@@ -604,21 +604,21 @@ fn borrar_varios_a_la_vez_exige_escribir_la_palabra_borrar() {
     app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT)));
     match &app.mode {
         Mode::Modal(Modal::TypeToConfirm { expected, title, .. }) => {
-            assert_eq!(expected, "borrar");
+            assert_eq!(expected, "delete");
             assert!(title.contains('2'), "el título dice cuántos son: {title}");
         }
         otro => panic!("debería pedir escribir la palabra: {otro:?}"),
     }
 
-    escribir(&mut app, "borra");
+    escribir(&mut app, "delet");
     app.on_event(especial(KeyCode::Enter));
-    assert!(d.path().join("a.txt").exists(), "«borra» no es «borrar»");
+    assert!(d.path().join("a.txt").exists(), "«delet» no es «delete»");
     assert!(d.path().join("b.txt").exists());
 
-    escribir(&mut app, "r");
+    escribir(&mut app, "e");
     app.on_event(especial(KeyCode::Enter));
     completar(&mut app, &rx);
     assert!(!d.path().join("a.txt").exists());
     assert!(!d.path().join("b.txt").exists());
-    assert_eq!(texto_del_toast(&app), "2 borrados");
+    assert_eq!(texto_del_toast(&app), "2 deleted");
 }

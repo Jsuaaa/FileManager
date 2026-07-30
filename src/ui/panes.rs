@@ -1,14 +1,15 @@
 //! Las tres columnas: padre, carpeta actual y vista previa.
 //!
-//! Esta tarea (9) es dueña de las columnas padre y actual. La tercera —vista
-//! previa— la dibuja `ui::preview::render_preview` (tarea 10).
+//! Aquí se dibujan la del padre y la actual; la tercera —la vista previa— la
+//! dibuja `ui::preview::render_preview`.
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, List, ListItem, Padding, Paragraph, Wrap};
 
-use crate::app::{App, Mode, SEARCH_RANK_LIMIT, SearchResults, Severity};
+use crate::app::{App, Mode, SearchResults, Severity};
+use crate::config::{PANE_CURRENT_PCT, PANE_PARENT_PCT, PANE_PREVIEW_PCT, SEARCH_RANK_LIMIT};
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::ui::preview;
@@ -16,9 +17,9 @@ use crate::ui::theme;
 
 pub fn render_panes(frame: &mut Frame, area: Rect, app: &mut App) {
     let [izq, centro, der] = Layout::horizontal([
-        Constraint::Percentage(20),
-        Constraint::Percentage(45),
-        Constraint::Percentage(35),
+        Constraint::Percentage(PANE_PARENT_PCT),
+        Constraint::Percentage(PANE_CURRENT_PCT),
+        Constraint::Percentage(PANE_PREVIEW_PCT),
     ])
     .areas(area);
 
@@ -80,8 +81,10 @@ fn cabecera_busqueda(results: &SearchResults, frame: usize) -> String {
     // `rank_paths` recorta a `SEARCH_RANK_LIMIT`: al llegar al tope, el
     // conteo lleva un `+` porque hay más coincidencias sin mostrar.
     let mas = if n >= SEARCH_RANK_LIMIT { "+" } else { "" };
-    let plural = if n == 1 { "resultado" } else { "resultados" };
-    let limite = if results.truncated { " · límite alcanzado" } else { "" };
+    // "result" es de los pocos sustantivos que aquí siguen pluralizando: los
+    // participios ingleses de la barra de estado ("marked", "cut") no.
+    let plural = if n == 1 { "result" } else { "results" };
+    let limite = if results.truncated { " · limit reached" } else { "" };
     format!("{spinner}{n}{mas} {plural}{limite}")
 }
 
@@ -123,12 +126,12 @@ fn render_current(frame: &mut Frame, area: Rect, app: &mut App) {
         let texto = vec![
             Line::raw(""),
             Line::styled(
-                format!("No se puede leer «{nombre}»"),
+                format!("Cannot read \"{nombre}\""),
                 theme::severity_style(Severity::Warn),
             ),
             Line::raw(motivo.clone()),
             Line::raw(""),
-            Line::styled("h · volver a la carpeta anterior", Style::new().fg(Color::DarkGray)),
+            Line::styled("h · back to the previous folder", Style::new().fg(Color::DarkGray)),
         ];
         let aviso = Paragraph::new(texto)
             .block(marco(format::tilde(&app.cwd), true, area.width))

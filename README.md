@@ -48,7 +48,7 @@ cambian de tono según su magnitud, y lo marcado se resalta en amarillo).
 │                 ││                                         ││                                │
 │                 ││                                         ││                                │
 ╰─────────────────╯╰─────────────────────────────────────────╯╰────────────────────────────────╯
- 6 elementos · 6.2 MB · nombre         j/k mover · / buscar · r renombrar · d papelera · ? ayuda
+ 6 items · 6.2 MB · name                       j/k move · / search · r rename · d trash · ? help
                                                                                                 
 ```
 
@@ -109,7 +109,8 @@ repiten la última búsqueda local aceptada sin volver a abrir la barra.
 
 ## Atajos de teclado
 
-Idénticos a los que enseña `?` dentro de la aplicación (`^x` significa Ctrl+x).
+Los mismos que enseña `?` dentro de la aplicación —que, como toda la
+interfaz, los lista en inglés— y agrupados igual (`^x` significa Ctrl+x).
 
 **Navegar**
 
@@ -127,12 +128,10 @@ Idénticos a los que enseña `?` dentro de la aplicación (`^x` significa Ctrl+x
 | Tecla | Acción |
 |---|---|
 | `.` | mostrar u ocultar los archivos ocultos |
-| `s` | cambiar el criterio de orden (nombre → peso → fecha → tipo) |
+| `s` | cambiar el criterio de orden, que la barra de estado nombra `name` → `size` → `date` → `kind` |
 | `S` | invertir el orden actual |
 | `R` | recargar la carpeta actual desde el disco |
 | `?` | abrir la ayuda |
-| `q` | salir (también con una operación en curso) |
-| `^c` | salir desde cualquier modo |
 
 **Buscar**
 
@@ -159,11 +158,18 @@ Idénticos a los que enseña `?` dentro de la aplicación (`^x` significa Ctrl+x
 | `d` | mover a la Papelera |
 | `D` | borrado **permanente** |
 
+**Salir**
+
+| Tecla | Acción |
+|---|---|
+| `q` | salir, también con una operación en curso |
+| `^c` | salir desde cualquier modo |
+
 Las cuatro operaciones que tocan el disco —renombrar, pegar, Papelera y
 borrado permanente— siempre pasan antes por un diálogo de confirmación que
 dice qué se va a hacer y con qué elementos, y `Esc` lo cierra sin ejecutar
 nada. El borrado permanente es el único que no se confirma con una tecla:
-hay que escribir el nombre exacto del elemento (o la palabra «borrar» si son
+hay que escribir el nombre exacto del elemento (o la palabra «delete» si son
 varios), y el diálogo lista cada nombre con su peso antes de pedirlo.
 
 ## Limitaciones conocidas
@@ -183,7 +189,7 @@ retoque.
 
 Lo que sí funciona con la barra puesta es **salir**: `q` y `^c` cierran la
 aplicación en cualquier momento, y la propia barra de estado lo recuerda
-(«trabajando… · q salir (deja el trabajo a medias)») porque una operación
+(«working… · q quit (leaves the job half-done)») porque una operación
 larga se parece demasiado a una aplicación colgada. Es la salida de
 emergencia para cuando el hilo se atasca contra un volumen de red o un árbol
 enorme; sin ella, la única forma de recuperar la terminal era matar el
@@ -215,6 +221,11 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-El núcleo (`fs/`, `app.rs`) no depende de la terminal y se testea sin abrir
+El núcleo (`fs/`, `app/`) no depende de la terminal y se testea sin abrir
 ninguna; la interfaz se testea renderizando sobre el `TestBackend` de
 ratatui y comprobando el búfer resultante.
+
+La interfaz está **en inglés** y el código se comenta **en español**: los
+literales que acaban en pantalla van en inglés, y los comentarios y
+doc-comments —incluidos los mensajes de `assert!` de los tests, que son
+diagnóstico para quien programa— siguen en español.

@@ -26,7 +26,7 @@ fn centrar_deja_el_mismo_margen_a_ambos_lados() {
 #[test]
 fn el_modal_de_confirmacion_dibuja_titulo_y_cuerpo() {
     let modal = Modal::Confirm {
-        title: "Mover a la Papelera".into(),
+        title: "Move to Trash".into(),
         body: vec!["target/  (1.1 GB)".into()],
         action: PendingAction::Trash(vec![]),
         severity: Severity::Warn,
@@ -35,7 +35,7 @@ fn el_modal_de_confirmacion_dibuja_titulo_y_cuerpo() {
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("Mover a la Papelera"));
+    assert!(out.contains("Move to Trash"));
     assert!(out.contains("target/  (1.1 GB)"));
     assert!(out.contains("enter"), "recuerda cómo confirmar: {out}");
 }
@@ -43,7 +43,7 @@ fn el_modal_de_confirmacion_dibuja_titulo_y_cuerpo() {
 #[test]
 fn el_modal_de_entrada_muestra_el_cursor_dentro_del_texto() {
     let modal = Modal::Input {
-        title: "Renombrar".into(),
+        title: "Rename".into(),
         buffer: "Cargo.toml".into(),
         cursor: 5,
         action: PendingAction::Rename("/x/Cargo.toml".into()),
@@ -52,7 +52,7 @@ fn el_modal_de_entrada_muestra_el_cursor_dentro_del_texto() {
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("Renombrar"));
+    assert!(out.contains("Rename"));
     assert!(out.contains("Cargo"));
     assert!(out.contains('█'), "el cursor se ve: {out}");
 }
@@ -60,7 +60,7 @@ fn el_modal_de_entrada_muestra_el_cursor_dentro_del_texto() {
 #[test]
 fn el_borrado_permanente_pide_escribir_el_nombre() {
     let modal = Modal::TypeToConfirm {
-        title: "Borrado PERMANENTE".into(),
+        title: "PERMANENT deletion".into(),
         body: vec!["target/  (1.1 GB)".into()],
         expected: "target".into(),
         buffer: "tar".into(),
@@ -70,7 +70,7 @@ fn el_borrado_permanente_pide_escribir_el_nombre() {
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("PERMANENTE"));
+    assert!(out.contains("PERMANENT"));
     assert!(out.contains("target"), "dice qué hay que escribir: {out}");
 }
 
@@ -81,13 +81,13 @@ fn el_borrado_permanente_pide_escribir_el_nombre() {
 #[test]
 fn el_borrado_permanente_de_varios_nombra_cada_elemento_en_pantalla() {
     let modal = Modal::TypeToConfirm {
-        title: "Borrado PERMANENTE de 3 elementos".into(),
+        title: "PERMANENT deletion of 3 items".into(),
         body: vec![
             "foto-vacaciones.jpg  (2.3 MB)".into(),
             "informe-final.pdf  (480 KB)".into(),
             "proyecto-viejo/  (1.1 GB)".into(),
         ],
-        expected: "borrar".into(),
+        expected: "delete".into(),
         buffer: String::new(),
         action: PendingAction::DeletePermanent(vec![]),
     };
@@ -108,11 +108,11 @@ fn el_borrado_permanente_de_varios_nombra_cada_elemento_en_pantalla() {
 #[test]
 fn el_borrado_permanente_de_muchos_avisa_cuantos_quedan_fuera_de_la_lista() {
     let mut body: Vec<String> = (0..12).map(|i| format!("archivo-{i:02}.txt  (1 B)")).collect();
-    body.push("… y 8 más".into());
+    body.push("… and 8 more".into());
     let modal = Modal::TypeToConfirm {
-        title: "Borrado PERMANENTE de 20 elementos".into(),
+        title: "PERMANENT deletion of 20 items".into(),
         body,
-        expected: "borrar".into(),
+        expected: "delete".into(),
         buffer: String::new(),
         action: PendingAction::DeletePermanent(vec![]),
     };
@@ -120,36 +120,36 @@ fn el_borrado_permanente_de_muchos_avisa_cuantos_quedan_fuera_de_la_lista() {
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("… y 8 más"), "dice cuántos quedan fuera, no los silencia: {out}");
+    assert!(out.contains("… and 8 more"), "dice cuántos quedan fuera, no los silencia: {out}");
 }
 
 // La altura del modal se calcula sobre filas ya envueltas (lo que `Wrap` va
 // a necesitar), no sobre líneas lógicas: si alguien vuelve a la fórmula
 // ingenua (una fila por línea del cuerpo), esta aserción vuelve a fallar,
-// porque el borde recorta la última línea de la ayuda —justo la que
-// distingue Papelera de borrado permanente— aun en una terminal corriente.
+// porque el borde recorta el final de la ayuda —la sección «Quit», que es
+// donde se cuenta cómo se sale— aun en una terminal corriente.
 //
-// "borrado" y "permanente" se comprueban por separado, no como frase: a 66
-// columnas de ancho de contenido (fijo, no depende de lo ancha que sea la
-// terminal) el propio `Wrap` parte esa línea entre esas dos palabras, así
-// que nunca aparecen contiguas aunque quepan enteras. Cualquiera de las dos
-// que falte es la misma señal: la fórmula ingenua las deja fuera del todo.
+// La cuenta: cuatro filas de la tabla rozan el ancho del cuadro (fijo, no
+// depende de lo ancha que sea la terminal) y el interior útil —ese ancho
+// menos el borde y el padding— las parte en dos, así que las once líneas
+// lógicas ocupan quince filas. La fórmula ingenua se queda dos cortas, y las
+// dos que deja fuera son justo las dos últimas: las de «Quit».
 //
-// Desde que la ayuda tiene sección «Salir», la última línea del cuadro es la
-// de Ctrl-C, así que se vigilan las dos: la del borrado permanente (que es la
-// que se recortaba) y la última de verdad. Añadir texto a `AYUDA` sin mirar
-// esta aserción es exactamente cómo se vuelve a empujar algo fuera del cuadro.
+// Se vigilan las dos cosas: que la fila del borrado permanente —la que
+// distingue Papelera de destrucción irreversible— siga dibujándose, y que la
+// última línea de verdad, la de Ctrl-C, entre en el cuadro. Añadir texto a
+// `HELP` sin mirar esta aserción es exactamente cómo se vuelve a empujar algo
+// fuera del cuadro.
 #[test]
 fn la_ayuda_cabe_entera_en_una_terminal_normal() {
     let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("borrado"), "se recortó la ayuda: {out}");
-    assert!(out.contains("permanente"), "se recortó la ayuda: {out}");
+    assert!(out.contains("permanent deletion"), "se recortó la ayuda: {out}");
     assert!(out.contains("^c"), "la última línea de la ayuda quedó fuera del cuadro: {out}");
     assert!(
-        out.contains("cualquier modo"),
+        out.contains("quit from any mode"),
         "la última línea de la ayuda quedó fuera del cuadro: {out}"
     );
 }
@@ -163,7 +163,7 @@ fn la_ayuda_dice_que_se_puede_salir_con_una_operacion_en_curso() {
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("con una operación en curso"), "{out}");
+    assert!(out.contains("even with an operation in progress"), "{out}");
 }
 
 // Una terminal realmente angosta y baja no tiene sitio para el texto
@@ -174,7 +174,7 @@ fn la_ayuda_degrada_sin_panico_en_una_terminal_diminuta() {
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
     let out = texto(&t);
-    assert!(out.contains("Atajos"), "el título debe verse aunque el resto no quepa: {out}");
+    assert!(out.contains("Shortcuts"), "el título debe verse aunque el resto no quepa: {out}");
 }
 
 // `total` se mide con `tree_bytes` antes de que la copia arranque; si un
@@ -184,7 +184,7 @@ fn la_ayuda_degrada_sin_panico_en_una_terminal_diminuta() {
 // más de un ~3 %.
 #[test]
 fn el_progreso_no_entra_en_panico_si_done_supera_a_total() {
-    let modal = Modal::Progress { label: "Copiando".into(), done: 1050, total: 1000 };
+    let modal = Modal::Progress { label: "Copying".into(), done: 1050, total: 1000 };
     let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 

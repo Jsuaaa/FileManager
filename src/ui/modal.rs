@@ -15,6 +15,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Wrap};
 
 use crate::app::{Modal, Severity};
+use crate::config::{
+    MODAL_WIDTH_CONFIRM, MODAL_WIDTH_HELP, MODAL_WIDTH_PROGRESS, MODAL_WIDTH_REPORT,
+    PROGRESS_BAR_CELLS,
+};
 use crate::ui::theme;
 
 /// Centra un rectángulo de `w`×`h` dentro de `area`, repartiendo el margen
@@ -79,8 +83,8 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
         Modal::Confirm { title, body, severity, .. } => {
             let mut cuerpo: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
             cuerpo.push(Line::raw(""));
-            cuerpo.push(pie("enter confirmar · esc cancelar"));
-            pintar(frame, area, title, *severity, cuerpo, 60);
+            cuerpo.push(pie("enter confirm · esc cancel"));
+            pintar(frame, area, title, *severity, cuerpo, MODAL_WIDTH_CONFIRM);
         }
         Modal::Input { title, buffer, cursor, .. } => {
             let (izq, der) = buffer.split_at((*cursor).min(buffer.len()));
@@ -91,9 +95,9 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                     Span::raw(der.to_string()),
                 ]),
                 Line::raw(""),
-                pie("enter confirmar · esc cancelar"),
+                pie("enter confirm · esc cancel"),
             ];
-            pintar(frame, area, title, Severity::Info, cuerpo, 60);
+            pintar(frame, area, title, Severity::Info, cuerpo, MODAL_WIDTH_CONFIRM);
         }
         Modal::TypeToConfirm { title, body, expected, buffer, .. } => {
             let coincide = buffer == expected;
@@ -106,9 +110,9 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                 cuerpo.push(Line::raw(""));
             }
             cuerpo.push(Line::from(vec![
-                Span::raw("Escribe "),
-                Span::styled(format!("«{expected}»"), theme::severity_style(Severity::Danger)),
-                Span::raw(" para confirmar:"),
+                Span::raw("Type "),
+                Span::styled(format!("\"{expected}\""), theme::severity_style(Severity::Danger)),
+                Span::raw(" to confirm:"),
             ]));
             cuerpo.push(Line::raw(""));
             cuerpo.push(Line::from(vec![
@@ -124,58 +128,68 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                 Span::styled("█", Style::new().fg(theme::ACCENT)),
             ]));
             cuerpo.push(Line::raw(""));
-            cuerpo.push(pie("enter confirmar · esc cancelar"));
-            pintar(frame, area, title, Severity::Danger, cuerpo, 60);
+            cuerpo.push(pie("enter confirm · esc cancel"));
+            pintar(frame, area, title, Severity::Danger, cuerpo, MODAL_WIDTH_CONFIRM);
         }
         Modal::Progress { label, done, total } => {
             // `total` se mide con `tree_bytes` antes de que la copia
             // arranque; si un archivo crece mientras tanto, `done` puede
             // terminar superando a `total`. Sin el tope a 100, `pct` se va
-            // por encima de 100 y "░".repeat(40 - llenas) hace panic por
-            // desbordamiento en cuanto la sobra pasa de un ~3 %.
+            // por encima de 100 y "░".repeat(PROGRESS_BAR_CELLS - llenas) hace
+            // panic por desbordamiento en cuanto la sobra pasa de un ~3 %.
             let pct = if *total == 0 { 0 } else { (done * 100 / total).min(100) };
-            let llenas = (pct as usize * 40) / 100;
+            let llenas = (pct as usize * PROGRESS_BAR_CELLS) / 100;
             let cuerpo = vec![
                 Line::raw(label.clone()),
                 Line::raw(""),
                 Line::from(vec![
                     Span::styled("█".repeat(llenas), Style::new().fg(theme::ACCENT)),
-                    Span::styled("░".repeat(40 - llenas), Style::new().fg(Color::DarkGray)),
+                    Span::styled(
+                        "░".repeat(PROGRESS_BAR_CELLS - llenas),
+                        Style::new().fg(Color::DarkGray),
+                    ),
                     Span::raw(format!(" {pct}%")),
                 ]),
             ];
-            pintar(frame, area, "Trabajando", Severity::Info, cuerpo, 50);
+            pintar(frame, area, "Working", Severity::Info, cuerpo, MODAL_WIDTH_PROGRESS);
         }
         Modal::Report { title, lines, scroll } => {
             let cuerpo: Vec<Line> = lines
                 .iter()
                 .skip(*scroll as usize)
                 .map(|l| Line::raw(l.clone()))
-                .chain(std::iter::once(pie("j/k desplazar · esc cerrar")))
+                .chain(std::iter::once(pie("j/k scroll · esc close")))
                 .collect();
-            pintar(frame, area, title, Severity::Warn, cuerpo, 70);
+            pintar(frame, area, title, Severity::Warn, cuerpo, MODAL_WIDTH_REPORT);
         }
         Modal::Help => {
-            let cuerpo: Vec<Line> = AYUDA.lines().map(|l| Line::raw(l.to_string())).collect();
-            pintar(frame, area, "Atajos", Severity::Info, cuerpo, 66);
+            let cuerpo: Vec<Line> = HELP.lines().map(|l| Line::raw(l.to_string())).collect();
+            pintar(frame, area, "Shortcuts", Severity::Info, cuerpo, MODAL_WIDTH_HELP);
         }
     }
 }
 
-// Salir tiene sección propia y va la última: `q` responde también con una
+// «Quit» tiene sección propia y va la última: `q` responde también con una
 // operación en curso —que es cuando de verdad hace falta saberlo, porque la
 // barra de progreso se parece mucho a una aplicación colgada— y Ctrl-C sale
-// desde cualquier modo. Por eso `q salir` ya no cuelga de la fila de «Vista»:
+// desde cualquier modo. Por eso `q quit` ya no cuelga de la fila de «View»:
 // estaría dicho dos veces y en el sitio menos útil.
-const AYUDA: &str = "\
-Navegar   j k ↑↓  mover        h l ←→  salir/entrar   enter  abrir
-          g G     inicio/fin   ^d ^u   media página   ~      ir a home
-Vista     .       ocultos      s       ordenar        S      invertir
-          R       recargar     ?       ayuda
-Buscar    /       buscar (* al principio = recursivo)
-          n N     siguiente / anterior coincidencia
-Marcar    espacio marcar       ^a      marcar todo    esc    limpiar
-Operar    r       renombrar    x       cortar         p      pegar aquí
-          d       a la Papelera         D             borrado permanente
-Salir     q       salir, también con una operación en curso
-          ^c      salir desde cualquier modo";
+//
+// La tabla está alineada a mano en columnas de ancho fijo —sección 10, tecla
+// 8, descripción 11, tecla 8, descripción 13, tecla 6 y el resto— y ninguna
+// fila pasa de MODAL_WIDTH_HELP columnas. Las que rozan ese tope las parte
+// `Wrap` (el interior útil son cuatro columnas menos: dos de borde y dos de
+// padding) y por eso la altura del cuadro se calcula sobre filas ya envueltas
+// en `pintar`: contar líneas lógicas dejaría la sección «Quit» fuera.
+const HELP: &str = "\
+Navigate  j k ↑↓  move       h l ←→  leave/enter  enter open
+          g G     top/bottom ^d ^u   half page    ~     go home
+View      .       hidden     s       sort         S     reverse
+          R       reload     ?       help
+Search    /       search (* at the start = recursive)
+          n N     next / previous match
+Mark      space   mark       ^a      mark all     esc   unmark all
+Operate   r       rename     x       cut          p     paste here
+          d       to Trash   D       permanent deletion
+Quit      q       quit, even with an operation in progress
+          ^c      quit from any mode";

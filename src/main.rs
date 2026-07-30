@@ -77,16 +77,16 @@ fn run(mut terminal: DefaultTerminal, start: PathBuf, icons: bool) -> Result<()>
 /// tener que capturar stdout.
 fn help_text() -> &'static str {
     "\
-fm — gestor de archivos para terminal
+fm — a terminal file manager
 
-USO:
-    fm [OPCIONES] [DIRECTORIO]
+USAGE:
+    fm [OPTIONS] [DIRECTORY]
 
-OPCIONES:
-    --icons     usa iconos de Nerd Font en vez de glifos unicode
-    -h, --help  muestra esta ayuda
+OPTIONS:
+    --icons     use Nerd Font icons instead of unicode glyphs
+    -h, --help  show this help
 
-Dentro de la aplicación, «?» abre la lista completa de atajos."
+Inside the app, \"?\" opens the full list of shortcuts."
 }
 
 #[cfg(test)]
@@ -96,9 +96,9 @@ mod tests {
     #[test]
     fn la_ayuda_documenta_el_uso_y_las_dos_opciones() {
         let t = help_text();
-        assert!(t.starts_with("fm — gestor de archivos para terminal"));
-        assert!(t.contains("USO:"));
-        assert!(t.contains("fm [OPCIONES] [DIRECTORIO]"));
+        assert!(t.starts_with("fm — a terminal file manager"));
+        assert!(t.contains("USAGE:"));
+        assert!(t.contains("fm [OPTIONS] [DIRECTORY]"));
         assert!(t.contains("--icons"));
         assert!(t.contains("-h, --help"));
     }

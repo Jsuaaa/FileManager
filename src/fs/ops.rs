@@ -5,28 +5,28 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpError {
-    #[error("«{0}» ya existe")]
+    #[error("\"{0}\" already exists")]
     AlreadyExists(PathBuf),
     /// Los dos nombres son enlaces duros al mismo inodo. Se guardan los
     /// nombres y no las rutas completas porque un renombrado ocurre siempre
     /// dentro de la misma carpeta: el directorio, repetido dos veces, solo
     /// alargaría un aviso que se lee en una línea de la barra de estado.
-    #[error("«{from}» y «{to}» son el mismo archivo: los dos nombres apuntan al mismo contenido")]
+    #[error("\"{from}\" and \"{to}\" are the same file: both names point to the same content")]
     SameFile { from: String, to: String },
-    #[error("no se puede mover una carpeta dentro de sí misma")]
+    #[error("cannot move a folder into itself")]
     IntoOwnDescendant,
-    #[error("«{0}» ya está en la carpeta de destino")]
+    #[error("\"{0}\" is already in the destination folder")]
     AlreadyInDestination(PathBuf),
-    #[error("no existe: {0}")]
+    #[error("does not exist: {0}")]
     NotFound(PathBuf),
-    #[error("nombre inválido: «{0}»")]
+    #[error("invalid name: \"{0}\"")]
     InvalidName(String),
     #[error(
-        "no se pudo copiar a «{destination}»: {cause}; se ha borrado la copia a medias que quedaba en el destino y el original sigue intacto"
+        "could not copy to \"{destination}\": {cause}; the half-finished copy left in the destination has been removed and the original is intact"
     )]
     PartialCopyRemoved { destination: PathBuf, cause: String },
     #[error(
-        "no se pudo copiar a «{destination}»: {cause}; en el destino queda una copia a medias que no se ha podido borrar ({cleanup}); el original sigue intacto"
+        "could not copy to \"{destination}\": {cause}; a half-finished copy is left in the destination and could not be removed ({cleanup}); the original is intact"
     )]
     PartialCopyLeft { destination: PathBuf, cause: String, cleanup: String },
     /// El desenlace más confuso de un movimiento entre volúmenes: la copia
@@ -36,7 +36,7 @@ pub enum OpError {
     /// movió, se copió o se perdió. (El campo no se llama `source`: thiserror
     /// reserva ese nombre para la causa encadenada del error.)
     #[error(
-        "se copió «{origin}» a «{destination}» entero, pero no se pudo borrar el original ({cause}): no se ha perdido nada, queda una copia completa en cada sitio"
+        "\"{origin}\" was copied to \"{destination}\" in full, but the original could not be removed ({cause}): nothing has been lost, there is a complete copy in each place"
     )]
     SourceNotRemoved { origin: PathBuf, destination: PathBuf, cause: String },
     #[error(transparent)]
@@ -155,7 +155,7 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, OpError> {
         // sería un no-op silencioso: hay que pasar por un nombre temporal.
         let Some(tmp) = free_temp_name(parent) else {
             return Err(OpError::Io(std::io::Error::other(
-                "no queda ningún nombre temporal libre para renombrar",
+                "no free temporary name left for renaming",
             )));
         };
         std::fs::rename(from, &tmp)?;
@@ -166,7 +166,7 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, OpError> {
                 return Err(e.into());
             }
             return Err(OpError::Io(std::io::Error::other(format!(
-                "no se pudo renombrar ({e}) y el archivo ha quedado en «{}»",
+                "could not rename ({e}) and the file was left at \"{}\"",
                 tmp.display()
             ))));
         }
@@ -256,7 +256,7 @@ fn move_one(src: &Path, dest_dir: &Path, p: &mut Progress) -> Result<(), OpError
     if src.parent() == Some(dest_dir) {
         // La interfaz corta este caso antes de llegar aquí, pero esta capa no
         // puede dar por bueno un movimiento que no ha movido nada: el resumen
-        // diría «3 movidos» sin que se haya tocado ninguno.
+        // diría «3 moved» sin que se haya tocado ninguno.
         return Err(OpError::AlreadyInDestination(src.to_path_buf()));
     }
     if src.is_dir() && is_descendant(dest_dir, src) {
@@ -763,13 +763,16 @@ mod tests {
             "la copia del destino sí terminó entera"
         );
         assert_eq!(fs::read(&src).unwrap(), b"contenido completo", "y el original sigue donde estaba");
-        assert!(err.contains("copió"), "el error tiene que decir que la copia se completó: {err}");
         assert!(
-            err.contains("no se pudo borrar el original"),
+            err.contains("was copied") && err.contains("in full"),
+            "el error tiene que decir que la copia se completó entera: {err}"
+        );
+        assert!(
+            err.contains("the original could not be removed"),
             "y que lo que falló fue borrar el original: {err}"
         );
         assert!(
-            err.contains("en cada sitio"),
+            err.contains("in each place"),
             "y que ahora hay una copia completa en los dos sitios: {err}"
         );
     }
@@ -824,7 +827,7 @@ mod tests {
                 .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect::<Vec<_>>())
         );
         assert!(
-            err.contains("destino"),
+            err.contains("destination"),
             "el error tiene que decir qué ha pasado con el destino: {err}"
         );
     }

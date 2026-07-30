@@ -1,6 +1,4 @@
 //! Formateo de tamaños, fechas, permisos y rutas para la interfaz.
-//!
-//! TAREA 2: aquí solo están las firmas.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -49,7 +47,7 @@ pub fn size_state(state: SizeState, frame: usize) -> String {
     }
 }
 
-/// "hoy 20:12" · "ayer 09:03" · "12 mar 2025".
+/// "today 20:12" · "yesterday 09:03" · "12 Mar 2025".
 pub fn modified(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return "—".to_string() };
     let Ok(ts) = Timestamp::try_from(t) else {
@@ -59,9 +57,9 @@ pub fn modified(t: Option<SystemTime>) -> String {
     let now = Zoned::now();
     let dias = now.date().since(zoned.date()).map(|s| s.get_days()).unwrap_or(0);
     match dias {
-        0 => format!("hoy {}", zoned.strftime("%H:%M")),
-        1 => format!("ayer {}", zoned.strftime("%H:%M")),
-        2..=6 => format!("hace {dias} días"),
+        0 => format!("today {}", zoned.strftime("%H:%M")),
+        1 => format!("yesterday {}", zoned.strftime("%H:%M")),
+        2..=6 => format!("{dias} days ago"),
         _ => zoned.strftime("%d %b %Y").to_string(),
     }
 }

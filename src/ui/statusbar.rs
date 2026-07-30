@@ -1,6 +1,4 @@
 //! Barra de estado: conteos, criterio de orden, atajos y toasts.
-//!
-//! TAREA 11: aquí solo está la firma.
 
 use unicode_width::UnicodeWidthStr;
 use ratatui::Frame;
@@ -26,7 +24,7 @@ pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
     };
 
     let derecha = match &app.mode {
-        Mode::Search { .. } => "enter aceptar · esc cancelar",
+        Mode::Search { .. } => "enter accept · esc cancel",
         // Mientras el hilo de la operación trabaja, `enter` y `esc` no hacen
         // nada (`App::on_key_modal` los ignora en `Modal::Progress`): ni se
         // puede confirmar algo que ya se está ejecutando, ni cancelarlo
@@ -39,9 +37,9 @@ pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
         // destino queda un archivo truncado o una carpeta a medio copiar,
         // porque la limpieza que los borra no llega a correr. Esa decisión se
         // toma aquí, mirando esta línea, no leyendo el README.
-        Mode::Modal(Modal::Progress { .. }) => "trabajando… · q salir (deja el trabajo a medias)",
-        Mode::Modal(_) => "enter confirmar · esc cancelar",
-        Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
+        Mode::Modal(Modal::Progress { .. }) => "working… · q quit (leaves the job half-done)",
+        Mode::Modal(_) => "enter confirm · esc cancel",
+        Mode::Normal => "j/k move · / search · r rename · d trash · ? help",
     };
 
     let derecha_width = derecha.width() as u16 + 1;
@@ -88,23 +86,30 @@ fn resumen(app: &App) -> Vec<Span<'static>> {
         })
         .sum();
 
+    let n = app.filtered.len();
     let mut izquierda = vec![
-        Span::raw(format!(" {} elementos", app.filtered.len())),
+        // El único sustantivo de la barra, y por tanto lo único que aquí
+        // pluraliza: "item" / "items".
+        Span::raw(format!(" {n} item{}", if n == 1 { "" } else { "s" })),
         Span::styled(" · ", Style::new().fg(Color::DarkGray)),
         Span::styled(format::size(total), theme::size_style(Some(total))),
         Span::styled(" · ", Style::new().fg(Color::DarkGray)),
         Span::styled(app.opts.sort.label(), Style::new().fg(Color::DarkGray)),
     ];
+    // «marcado/marcados» y «cortado/cortados» concordaban en número con lo
+    // contado y por eso llevaban un condicional que añadía la ese. Sus
+    // equivalentes ingleses, "marked" y "cut", son participios invariables:
+    // no hay concordancia que resolver y el condicional sobra.
     if !app.marks.is_empty() {
         izquierda.push(Span::styled(" · ", Style::new().fg(Color::DarkGray)));
         izquierda.push(Span::styled(
-            format!("{} marcado{}", app.marks.len(), if app.marks.len() == 1 { "" } else { "s" }),
+            format!("{} marked", app.marks.len()),
             Style::new().fg(Color::Yellow),
         ));
     }
     if let Some(cut) = &app.clipboard {
         izquierda.push(Span::styled(
-            format!(" · {} cortado{}", cut.items.len(), if cut.items.len() == 1 { "" } else { "s" }),
+            format!(" · {} cut", cut.items.len()),
             Style::new().fg(Color::Magenta),
         ));
     }

@@ -468,7 +468,10 @@ fn el_buscador_ensena_lo_que_se_esta_escribiendo() {
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
     assert!(out.contains("/carg"), "la línea de entrada muestra la consulta:\n{out}");
-    assert!(out.contains("esc cancelar"), "y los atajos del modo búsqueda:\n{out}");
+    // La pista entera y no solo «esc cancel»: el fragmento suelto también
+    // encajaba dentro del «esc cancelar» de antes, y un test que pasa igual
+    // con el texto viejo no comprueba nada.
+    assert!(out.contains("enter accept · esc cancel"), "y los atajos del modo búsqueda:\n{out}");
 }
 
 #[test]
@@ -490,7 +493,7 @@ fn en_recursivo_la_columna_central_lista_los_resultados_con_su_conteo() {
         out.contains("sub/carga.rs"),
         "la columna central lista los resultados del subárbol:\n{out}"
     );
-    assert!(out.contains("2 resultados"), "la cabecera dice cuántos hay:\n{out}");
+    assert!(out.contains("2 results"), "la cabecera dice cuántos hay:\n{out}");
     assert!(!out.contains("README.md"), "lo que no coincide no se lista:\n{out}");
 }
 
@@ -609,7 +612,7 @@ fn al_alcanzar_el_limite_de_rutas_la_cabecera_lo_avisa() {
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
-    assert!(out.contains("límite alcanzado"), "el aviso del tope de rutas:\n{out}");
+    assert!(out.contains("limit reached"), "el aviso del tope de rutas:\n{out}");
 }
 
 /// Y la mitad que faltaba: que la bandera se encienda de verdad recorriendo
@@ -644,5 +647,5 @@ fn el_recorrido_que_topa_con_el_limite_enciende_el_aviso_de_verdad() {
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
-    assert!(out.contains("límite alcanzado"), "y la cabecera lo avisa:\n{out}");
+    assert!(out.contains("limit reached"), "y la cabecera lo avisa:\n{out}");
 }

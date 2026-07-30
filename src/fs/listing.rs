@@ -1,6 +1,4 @@
 //! Lectura y ordenación del contenido de un directorio.
-//!
-//! TAREA 3: aquí solo están los tipos y las firmas.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -27,13 +25,13 @@ impl SortKey {
         }
     }
 
-    /// "nombre" | "peso" | "fecha" | "tipo".
+    /// "name" | "size" | "date" | "kind".
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Name => "nombre",
-            SortKey::Size => "peso",
-            SortKey::Modified => "fecha",
-            SortKey::Kind => "tipo",
+            SortKey::Name => "name",
+            SortKey::Size => "size",
+            SortKey::Modified => "date",
+            SortKey::Kind => "kind",
         }
     }
 }

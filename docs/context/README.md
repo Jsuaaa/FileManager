@@ -3,7 +3,9 @@
 Documento de traspaso. Recoge en qué estado quedó el proyecto, qué decisiones
 se tomaron y por qué, y qué trampas conviene conocer antes de tocar el código.
 
-**Última actualización:** 2026-07-30 · **Estado:** terminado y fusionado en `master` (`007b746`)
+**Última actualización:** 2026-07-30 · **Estado:** terminado y fusionado en `master` (`007b746`);
+encima va la rama `refactor/ingles-y-modularizacion`, que pasa la interfaz a inglés, parte
+`app.rs` en `app/` y centraliza las constantes en `config.rs`
 
 ---
 
@@ -54,34 +56,48 @@ No afecta al código, solo a dónde se guardan los artefactos.
 ## 4. Arquitectura
 
 Tres capas sin ciclos. `fs/` es núcleo puro sin dependencia de terminal y se
-testea sin abrirla; `ui/` solo lee estado y dibuja; `app.rs` es el **único**
-sitio donde los eventos se traducen en mutaciones.
+testea sin abrirla; `ui/` solo lee estado y dibuja; `app/` es el **único**
+sitio donde los eventos se traducen en mutaciones. Aparte, `config.rs` reúne
+los números que ajustan el comportamiento (tiempos, topes, márgenes y
+proporciones de la interfaz); la paleta se queda en `ui/theme.rs`.
 
 ```
 src/
-  main.rs        105   arranque, guard de terminal, panic hook, argumentos
-  lib.rs          10   expone el crate para los tests de integración
-  event.rs        79   canal único: teclado + tick + mensajes de los workers
-  app.rs        1503   estado global y todo el despacho de teclas
+  main.rs          105   arranque, guard de terminal, panic hook, argumentos
+  lib.rs            11   expone el crate para los tests de integración
+  config.rs        119   los números que ajustan la aplicación: tiempos, topes, anchos
+  event.rs          79   canal único: teclado + tick + mensajes de los workers
+  app/
+    mod.rs         378   la struct App, su constructor, on_event y los toasts
+    state.rs       102   Mode, Modal, PendingAction, Toast, Cut, Flow, Severity
+    keys.rs        214   el mapa de teclas: vista normal y modales
+    navigation.rs  281   cursor, entrar y salir, releer y reordenar el listado
+    operations.rs  280   los cuatro diálogos, la puerta a fs::ops y su hilo
+    search.rs      222   teclas del buscador, filtro local y recorrido recursivo
+    text.rs         52   las piezas de texto que no necesitan nada de App
+    editing.rs      49   el buffer de un modal, editado por caracteres enteros
   fs/
-    entry.rs      86   Entry y EntryKind
-    listing.rs   191   leer directorio, ordenar, filtrar ocultos
-    format.rs    176   tamaños, fechas, permisos, truncado por ancho visual
-    sizer.rs     473   servicio de pesos: hilos, caché, generación, cancelación
-    search.rs    389   filtro difuso local y recorrido recursivo
-    ops.rs       831   renombrar, mover, papelera, borrado permanente
+    entry.rs        83   Entry y EntryKind
+    listing.rs     189   leer directorio, ordenar, filtrar ocultos
+    format.rs      174   tamaños, fechas, permisos, truncado por ancho visual
+    sizer.rs       473   servicio de pesos: hilos, caché, generación, cancelación
+    search.rs      388   filtro difuso local y recorrido recursivo
+    ops.rs         834   renombrar, mover, papelera, borrado permanente
   ui/
-    mod.rs        24   render raíz, solo delega
-    theme.rs     149   paleta y color del peso por magnitud
-    panes.rs     177   las tres columnas
-    preview.rs   392   vista previa
-    statusbar.rs 112   barra inferior y toasts
-    modal.rs     181   los seis diálogos
+    mod.rs          24   render raíz, solo delega
+    theme.rs       147   paleta y color del peso por magnitud
+    panes.rs       180   las tres columnas
+    preview.rs     390   vista previa
+    statusbar.rs   117   barra inferior y toasts
+    modal.rs       195   los seis diálogos
 ```
 
-`app.rs` es con diferencia el archivo más grande y es el primer candidato a
-dividir si sigue creciendo: el despacho de teclas por modo (Normal, Search,
-Modal) se podría separar del estado.
+`app.rs` tenía 1503 líneas y era con diferencia el archivo más grande; ya está
+partido en `app/`, con `mod.rs` reducido a la struct `App`, su constructor y
+`on_event`, y un archivo por responsabilidad. Los tipos de estado se
+reexportan desde `app`, así que `crate::app::Modal` y compañía siguen
+resolviendo igual y ni `ui/` ni `tests/` tuvieron que cambiar de import. El
+archivo más grande que queda es `fs/ops.rs`, que es sobre todo tests inline.
 
 ### El bucle de eventos
 
@@ -138,13 +154,24 @@ transcurridos.
 **Ninguna operación toca el disco sin confirmación.** Las cuatro llamadas que
 mutan el disco fuera de `fs/ops.rs` son alcanzables únicamente desde
 `App::confirm`, y este solo desde un `Enter` sobre un diálogo aceptado. Si
-tocas `app.rs`, mantén esa propiedad: es la razón de ser de toda la capa de
-modales.
+tocas `app/` —y en particular `app/operations.rs`, que es donde vive esa
+puerta—, mantén esa propiedad: es la razón de ser de toda la capa de modales.
 
 **`App::open_files` existe para que los tests no lancen aplicaciones.** Está a
 `true` en producción y a `false` en los helpers de test. Sin él, un test que
 pulse `l` sobre un archivo abre TextEdit en el escritorio de quien ejecute la
 suite. Ya pasó una vez.
+
+**La interfaz está en inglés y el código se comenta en español.** Todo literal
+que acabe en pantalla —títulos y cuerpos de diálogo, toasts, pistas de la
+barra de estado, la tabla de `?`, los `#[error(...)]` de `OpError`, `--help`—
+va en inglés; los comentarios y doc-comments van en español **sin excepción**,
+y también los mensajes de `assert!` de los tests, que son diagnóstico para
+quien programa y no interfaz. Al traducir se perdió la concordancia de número
+del castellano: en inglés «moved», «deleted», «marked» y «cut» son
+invariables, así que solo pluralizan los sustantivos (`text::items`, que
+sustituyó a la antigua `conteo`, y «result»/«results» en la cabecera de
+búsqueda).
 
 ## 6. Trampas del entorno
 
@@ -263,6 +290,7 @@ Por orden de valor:
 2. **Mover el re-ranking de la búsqueda a un hilo trabajador**, para cerrar la
    última limitación de rendimiento.
 3. **Auto-refresco con el crate `notify`**, para no depender de `R`.
-4. **Dividir `app.rs`**, separando el despacho de teclas por modo del estado.
-5. **Resaltado de sintaxis en la vista previa** con `syntect`, si compensa el
+4. **Resaltado de sintaxis en la vista previa** con `syntect`, si compensa el
    peso de la dependencia.
+
+(«Dividir `app.rs`» estaba aquí y ya está hecho: ver §4.)

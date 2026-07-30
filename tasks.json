@@ -1,228 +1,269 @@
 {
   "project": "fm",
-  "description": "Gestor de archivos para terminal con peso recursivo de carpetas, búsqueda fuzzy y operaciones confirmadas",
-  "generated": "2026-07-29",
-  "spec": "docs/superpowers/specs/2026-07-29-file-manager-tui-design.md",
-  "plan": "docs/superpowers/plans/2026-07-29-fm-file-manager.md",
+  "description": "Interfaz de usuario en inglés y modularización de src/app.rs con las constantes de configuración centralizadas",
+  "generated": "2026-07-30",
+  "branch": "refactor/ingles-y-modularizacion",
+  "base": "master",
   "conventions": {
     "verify": "cargo test && cargo clippy --all-targets -- -D warnings",
-    "commit_policy": "Las tareas con parallel=true NO commitean: el orquestador agrupa el commit al cerrar cada ola, para no colisionar en el índice de git.",
-    "cargo_toml": "Solo la tarea 1 (y la 8, que añade la sección [lib]) puede tocar Cargo.toml.",
-    "language": "Texto visible al usuario en español; identificadores de código en inglés."
+    "language": "Texto visible al usuario en INGLÉS. Comentarios y doc-comments en ESPAÑOL, sin excepción.",
+    "identifiers": "NO se renombran identificadores existentes (haya los que haya en español): eso ensuciaría el diff y no es lo pedido. Lo nuevo que se cree sí se nombra en inglés.",
+    "behaviour": "Ningún cambio de comportamiento. La ola B no toca ni un test; si un test falla, es que el refactor está mal.",
+    "commit_policy": "Las tareas con parallel=true NO commitean: el orquestador agrupa el commit al cerrar cada ola, para no colisionar en el índice de git."
+  },
+  "glossary": {
+    "_nota": "Vocabulario CERRADO. Los agentes de la ola C traducen en paralelo y solo coinciden si se ciñen a esto. Las comillas angulares «» pasan a comillas dobles rectas.",
+    "dialogos": {
+      "Renombrar «{n}»": "Rename \"{n}\"",
+      "Mover aquí": "Move here",
+      "Mover a la Papelera": "Move to Trash",
+      "Borrado PERMANENTE": "PERMANENT deletion",
+      "Borrado PERMANENTE de {}": "PERMANENT deletion of {}",
+      "Desde  {}": "From  {}",
+      "Hasta  {}": "To    {}",
+      "No se pudo completar": "Could not complete",
+      "Trabajando": "Working",
+      "Atajos": "Shortcuts",
+      "Escribe «{expected}» para confirmar:": "Type \"{expected}\" to confirm:",
+      "borrar (palabra que hay que escribir)": "delete",
+      "… y {} más": "… and {} more",
+      "carpeta (peso aún sin calcular)": "folder"
+    },
+    "pies_y_pistas": {
+      "enter confirmar · esc cancelar": "enter confirm · esc cancel",
+      "enter aceptar · esc cancelar": "enter accept · esc cancel",
+      "j/k desplazar · esc cerrar": "j/k scroll · esc close",
+      "j/k mover · / buscar · r renombrar · d papelera · ? ayuda": "j/k move · / search · r rename · d trash · ? help",
+      "trabajando… · q salir (deja el trabajo a medias)": "working… · q quit (leaves the job half-done)"
+    },
+    "columnas_y_vista_previa": {
+      "N elementos (barra de estado)": "N items",
+      "N marcado / N marcados": "N marked (invariable)",
+      "N cortado / N cortados": "N cut (invariable)",
+      "resultado / resultados": "result / results",
+      " · límite alcanzado": " · limit reached",
+      "No se puede leer «{n}»": "Cannot read \"{n}\"",
+      "h · volver a la carpeta anterior": "h · back to the previous folder",
+      "vista previa (título por defecto)": "preview",
+      "(vacío)": "(empty)",
+      "sin permiso de lectura": "no read permission",
+      "binario": "binary",
+      "archivo {EXT}": "{EXT} file",
+      "Tamaño   / Modif.   / Permisos ": "Size     / Modified / Perms    (mantener el ancho de 9 columnas para que sigan alineados)"
+    },
+    "toasts": {
+      "No hay nada que cortar": "Nothing to cut",
+      "{} · p para pegar aquí": "{} · p to paste here",
+      "No hay nada cortado": "Nothing has been cut",
+      "El origen y el destino son la misma carpeta": "Source and destination are the same folder",
+      "Renombrado a «{}»": "Renamed to \"{}\"",
+      "No se pudo renombrar: {err}": "Could not rename: {err}",
+      "No se pudo abrir «{n}»: {err}": "Could not open \"{n}\": {err}",
+      "«{x}» ya no existe · se sube a {ruta}": "\"{x}\" no longer exists · moving up to {path}",
+      "Moviendo {}…": "Moving {}…",
+      "Enviando {} a la Papelera…": "Moving {} to Trash…",
+      "Borrando {}…": "Deleting {}…"
+    },
+    "participios_de_resumen": {
+      "_nota": "En español concuerdan en número y `conteo()` existía solo para eso. En inglés son invariables, así que la pluralización se reduce a los sustantivos.",
+      "movidos": "moved",
+      "enviados a la Papelera": "moved to Trash",
+      "borrados": "deleted",
+      "cortados": "cut",
+      "{n} falló / {n} fallaron": "{n} failed (sin condicional)"
+    },
+    "motivos_de_listado_ilegible": {
+      "permiso denegado": "permission denied",
+      "ya no existe": "no longer exists",
+      "no es una carpeta": "not a folder",
+      "no se pudo leer": "could not be read"
+    },
+    "orden_y_fechas": {
+      "nombre / peso / fecha / tipo": "name / size / date / kind",
+      "hoy {HH:MM}": "today {HH:MM}",
+      "ayer {HH:MM}": "yesterday {HH:MM}",
+      "hace {n} días": "{n} days ago"
+    },
+    "errores_de_operacion": {
+      "«{0}» ya existe": "\"{0}\" already exists",
+      "«{from}» y «{to}» son el mismo archivo: los dos nombres apuntan al mismo contenido": "\"{from}\" and \"{to}\" are the same file: both names point to the same content",
+      "no se puede mover una carpeta dentro de sí misma": "cannot move a folder into itself",
+      "«{0}» ya está en la carpeta de destino": "\"{0}\" is already in the destination folder",
+      "no existe: {0}": "does not exist: {0}",
+      "nombre inválido: «{0}»": "invalid name: \"{0}\"",
+      "PartialCopyRemoved": "could not copy to \"{destination}\": {cause}; the half-finished copy left in the destination has been removed and the original is intact",
+      "PartialCopyLeft": "could not copy to \"{destination}\": {cause}; a half-finished copy is left in the destination and could not be removed ({cleanup}); the original is intact",
+      "SourceNotRemoved": "\"{origin}\" was copied to \"{destination}\" in full, but the original could not be removed ({cause}): nothing has been lost, there is a complete copy in each place",
+      "no queda ningún nombre temporal libre para renombrar": "no free temporary name left for renaming",
+      "no se pudo renombrar ({e}) y el archivo ha quedado en «{}»": "could not rename ({e}) and the file was left at \"{}\""
+    }
   },
   "waves": [
-    { "id": "0", "tasks": [1], "parallel": false, "note": "Contrato del que dependen todas las demás tareas" },
-    { "id": "A", "tasks": [2, 3, 4, 5], "parallel": true, "note": "Núcleo puro, archivos disjuntos" },
-    { "id": "B", "tasks": [6, 7], "parallel": true, "note": "Servicios concurrentes" },
-    { "id": "C", "tasks": [8], "parallel": false, "note": "Hub de estado, un solo archivo" },
-    { "id": "D", "tasks": [9, 10, 11, 12], "parallel": true, "note": "Widgets de interfaz, archivos disjuntos" },
-    { "id": "E", "tasks": [13, 14, 15], "parallel": false, "note": "Integración sobre app.rs y pulido" }
+    { "id": "A", "tasks": [1], "parallel": false, "note": "Constantes de configuración a un módulo propio. Va primero porque la ola B mueve el código que las usa." },
+    { "id": "B", "tasks": [2, 3], "parallel": false, "note": "app.rs → app/. Refactor puro: los tests no se tocan y tienen que seguir pasando." },
+    { "id": "C", "tasks": [4, 5, 6], "parallel": true, "note": "Traducción de la interfaz. Archivos disjuntos; cada agente actualiza los tests de lo que traduce." },
+    { "id": "D", "tasks": [7], "parallel": false, "note": "Verificación final y documentación" }
   ],
   "tasks": [
     {
       "id": 1,
-      "title": "Esqueleto compilable con toda la superficie de API",
-      "wave": "0",
+      "title": "Centralizar las constantes de configuración en src/config.rs",
+      "wave": "A",
       "parallel": false,
       "depends_on": [],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "create": [
-          "src/main.rs", "src/app.rs", "src/event.rs",
-          "src/fs/mod.rs", "src/fs/entry.rs", "src/fs/listing.rs", "src/fs/format.rs",
-          "src/fs/sizer.rs", "src/fs/search.rs", "src/fs/ops.rs",
-          "src/ui/mod.rs", "src/ui/theme.rs", "src/ui/panes.rs", "src/ui/preview.rs",
-          "src/ui/statusbar.rs", "src/ui/modal.rs"
-        ],
-        "modify": ["Cargo.toml"]
+        "create": ["src/config.rs"],
+        "modify": ["src/lib.rs", "src/app.rs", "src/event.rs", "src/fs/search.rs", "src/fs/sizer.rs", "src/ui/preview.rs", "src/ui/theme.rs", "src/ui/modal.rs", "src/ui/panes.rs", "src/main.rs"]
       },
-      "produces": "Todos los tipos y firmas de «Contratos compartidos» con cuerpos todo!(). Implementado de verdad: event.rs completo, guard de terminal, panic hook, ui::render y el mínimo de App para arrancar y salir con q.",
-      "verify": ["cargo build", "cargo clippy --all-targets -- -D warnings"]
+      "produces": "Un único sitio donde se ajusta el comportamiento de la aplicación: tiempos, topes, márgenes, umbrales y proporciones de la interfaz.",
+      "detalle": [
+        "Mueve a `config`, agrupadas por bloques con un comentario de sección: TOAST_FRAMES, SIZE_MARGIN, PREVIEW_DEBOUNCE, SEARCH_RANK_LIMIT, RANK_THROTTLE, RANK_DUTY, MAX_LISTA (renómbrala DIALOG_LIST_MAX, es nueva ubicación y el nombre estaba a medio castellanizar), PROGRESS_THROTTLE (todas de app.rs); SEARCH_PATH_LIMIT (fs/search.rs); PREVIEW_SNIFF (era SNIFF en ui/preview.rs); SIZE_WORKERS (el 4 literal de App::new); TICK (los 120 ms literales de event.rs).",
+        "Añade además las que hoy son números sueltos dentro de la interfaz: MODAL_WIDTH_CONFIRM=60, MODAL_WIDTH_PROGRESS=50, MODAL_WIDTH_REPORT=70, MODAL_WIDTH_HELP=66, PROGRESS_BAR_CELLS=40 (ui/modal.rs) y PANE_PARENT_PCT=20, PANE_CURRENT_PCT=45, PANE_PREVIEW_PCT=35 (ui/panes.rs).",
+        "El tema visual (ACCENT, SPINNER y los umbrales MB/GB de color) NO se mueve: son decisiones de paleta y su sitio es ui/theme.rs. Sí exporta desde config los umbrales de color SIZE_NOTABLE/SIZE_HEAVY/SIZE_HUGE si con ello theme.rs queda más legible; si no, déjalos donde están y dilo en el informe.",
+        "Cada constante conserva ÍNTEGRO su comentario explicativo actual: son el porqué de cada número y es justo lo que no se puede perder al moverlas.",
+        "`SEARCH_RANK_LIMIT` es pública y la usa ui/panes.rs vía `crate::app::SEARCH_RANK_LIMIT`. Actualiza el import al sitio nuevo; no dejes re-exports de compatibilidad, que el objetivo es que haya un solo sitio.",
+        "Declara `pub mod config;` en src/lib.rs."
+      ],
+      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
     },
     {
       "id": 2,
-      "title": "Formateo de tamaños, fechas y truncado",
-      "wave": "A",
-      "parallel": true,
+      "title": "Partir app.rs: tipos de estado y funciones libres",
+      "wave": "B",
+      "parallel": false,
       "depends_on": [1],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/format.rs"] },
-      "produces": "size, size_state, modified, mode, truncate_left, truncate_right, tilde",
-      "consumed_by": [9, 10, 11],
-      "verify": ["cargo test fs::format"]
+      "commit": true,
+      "status": "done",
+      "files": {
+        "create": ["src/app/mod.rs", "src/app/state.rs", "src/app/text.rs", "src/app/editing.rs"],
+        "delete": ["src/app.rs"]
+      },
+      "produces": "src/app.rs convertido en el módulo src/app/, con los tipos y los helpers ya fuera; los `impl App` siguen todos en mod.rs (los reparte la tarea 3).",
+      "detalle": [
+        "`state.rs`: Flow, Severity, PendingAction, Modal, Mode, SearchResults, Toast, Cut. Con sus doc-comments tal cual.",
+        "`text.rs`: las funciones libres de formateo — motivo_de, nombre_de, cursor_antes_de_la_extension, conteo — con sus tests si los tuvieran.",
+        "`editing.rs`: insertar, borrar_atras, mover_izquierda, mover_derecha, con el comentario de bloque sobre los índices de bytes y los caracteres multibyte, que es la razón de ser del archivo entero.",
+        "`mod.rs`: el doc-comment de módulo actual, `pub use` de lo de state.rs para que `crate::app::Modal` y compañía sigan resolviendo igual (ui/ y tests/ importan de ahí y NO se tocan), la struct App, el enum Job, el enum Respuesta y todos los `impl App` por ahora.",
+        "Los tests `#[cfg(test)] mod tests` del final de app.rs (los tres del debounce de la vista previa) se quedan en mod.rs.",
+        "Visibilidad: lo que cruce de módulo va con `pub(super)` o `pub(crate)` según haga falta; nada pasa a `pub` sin motivo.",
+        "Ni un literal de texto cambia en esta tarea: es un movimiento puro."
+      ],
+      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
     },
     {
       "id": 3,
-      "title": "Entradas de directorio, listado y ordenación",
-      "wave": "A",
-      "parallel": true,
-      "depends_on": [1],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/entry.rs", "src/fs/listing.rs"] },
-      "produces": "Entry, EntryKind, from_dir_entry, from_path, is_dir, extension, SortKey, ListOptions, read_dir, sort_entries",
-      "consumed_by": [7, 8, 9, 10, 11],
-      "verify": ["cargo test fs::listing"]
+      "title": "Repartir los impl de App por responsabilidad",
+      "wave": "B",
+      "parallel": false,
+      "depends_on": [2],
+      "commit": true,
+      "status": "done",
+      "files": {
+        "create": ["src/app/keys.rs", "src/app/navigation.rs", "src/app/operations.rs", "src/app/search.rs"],
+        "modify": ["src/app/mod.rs"]
+      },
+      "produces": "mod.rs reducido a la struct App, su constructor y on_event; cada grupo de métodos en el archivo que le corresponde.",
+      "detalle": [
+        "`keys.rs`: on_key, on_key_normal, on_key_modal, el enum Respuesta. Es el mapa de teclas y nada más.",
+        "`navigation.rs`: selected, focused_path, targets, move_cursor, set_cursor, clamp_cursor, select_path, visible_paths, filter_active, mark_all, enter, leave, goto, ascend_if_gone, reload, resort, request_visible_sizes, update_preview.",
+        "`operations.rs`: el enum Job, ask_rename, cut, ask_paste, ask_trash, ask_delete_permanent, confirm, rename_now, spawn_op, describir, es_dir, peso_de, join_op. Conserva ARRIBA DEL TODO el comentario de bloque «Operaciones de archivo», que documenta la invariante de que confirm() es la única puerta hacia fs::ops.",
+        "`search.rs`: on_key_search, open_search, refresh_search, rerank_now, accept_search, cancel_search, restore_listing, move_search_cursor, jump_match, con su comentario de bloque «Búsqueda».",
+        "En mod.rs quedan: doc-comment del módulo, re-exports, struct App con sus campos y comentarios, App::new, on_event, toast y el `mod tests`.",
+        "Cuidado con la visibilidad de los campos privados de App (preview_pending_since, search_backup, rank_pending, last_rank, rank_cost, op): los submódulos son descendientes de `app`, así que los ven; los MÉTODOS privados no, y necesitan `pub(super)`.",
+        "Ni un literal de texto cambia. Los tests no se tocan: que sigan pasando es la prueba de que el reparto es correcto."
+      ],
+      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
     },
     {
       "id": 4,
-      "title": "Operaciones de archivo",
-      "wave": "A",
+      "title": "Traducir la interfaz: diálogos, toasts y resúmenes de App",
+      "wave": "C",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [3],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/ops.rs"] },
-      "produces": "OpError, OpOutcome, Progress, validate_name, rename, move_items, trash, delete_permanent, copy_tree, is_descendant",
-      "consumed_by": [14],
-      "critical": "Fallback por ErrorKind::CrossesDevices para mover entre el T9 y el disco interno; renombrado que solo cambia capitalización mediante paso por temporal.",
-      "verify": ["cargo test fs::ops"]
+      "status": "done",
+      "files": {
+        "modify": ["src/app/mod.rs", "src/app/operations.rs", "src/app/search.rs", "src/app/navigation.rs", "src/app/text.rs", "tests/operaciones.rs", "tests/navegacion.rs", "tests/busqueda.rs"]
+      },
+      "produces": "Todo lo que App pone en pantalla, en inglés: títulos y cuerpos de los cuatro diálogos, toasts, etiquetas de progreso y el informe de fallos.",
+      "detalle": [
+        "Sigue el glossary al pie de la letra: hay dos agentes más traduciendo a la vez y solo encajan si nadie improvisa.",
+        "`conteo(n, plural)` existía para quitarle la ese al participio español. En inglés los participios son invariables, así que sustitúyela por un helper `items(n)` -> \"1 item\"/\"5 items\" y usa `format!(\"{n} {label}\")` para los resúmenes. Deja el porqué escrito en un comentario: quien lea el código tiene que entender por qué desapareció la concordancia.",
+        "En `ask_delete_permanent`, la palabra que hay que escribir cuando son varios pasa de «borrar» a \"delete\". El test tests/operaciones.rs que la comprueba se actualiza aquí.",
+        "El aviso del ascenso automático (tests/navegacion.rs comprueba `contains(\"ya no existe\")`) pasa a \"no longer exists\".",
+        "NO toques src/ui/**, src/fs/** ni src/main.rs: son de las tareas 5 y 6.",
+        "Comentarios y doc-comments SIEMPRE en español, incluidos los que expliquen los textos nuevos."
+      ],
+      "verify": ["cargo test --test operaciones", "cargo test --test navegacion", "cargo test --test busqueda"]
     },
     {
       "id": 5,
-      "title": "Tema visual",
-      "wave": "A",
+      "title": "Traducir la interfaz: columnas, vista previa, barra de estado y modales",
+      "wave": "C",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [3],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/theme.rs"] },
-      "produces": "SPINNER, entry_style, size_style, border_style, title_style, severity_style, icon",
-      "consumed_by": [2, 9, 10, 11, 12],
-      "verify": ["cargo test ui::theme"]
+      "status": "done",
+      "files": {
+        "modify": ["src/ui/modal.rs", "src/ui/statusbar.rs", "src/ui/panes.rs", "src/ui/preview.rs", "tests/ui_modal.rs", "tests/ui_panes.rs", "tests/ui_statusbar.rs"]
+      },
+      "produces": "Todo lo que dibuja ui/ en inglés, incluida la tabla de atajos de «?».",
+      "detalle": [
+        "La tabla AYUDA de ui/modal.rs se reescribe entera en inglés MANTENIENDO la alineación por columnas y sin pasarse del ancho del modal (MODAL_WIDTH_HELP). Renómbrala HELP. Conserva la estructura de secciones y el comentario que explica por qué «Salir» va aparte y la última.",
+        "Los tests de tests/ui_modal.rs comprueban que la ayuda no se recorta: `contains(\"borrado\")`, `contains(\"permanente\")`, `contains(\"^c\")`, `contains(\"cualquier modo\")`, `contains(\"con una operación en curso\")` y `contains(\"Atajos\")`. Actualízalos al texto nuevo SIN aflojar lo que comprueban: siguen teniendo que verificar que la última línea entra en el cuadro.",
+        "En la vista previa, «Tamaño   »/«Modif.   »/«Permisos » son columnas alineadas a 9 caracteres: \"Size     \"/\"Modified \"/\"Perms    \" mantienen el ancho.",
+        "La pluralización de la cabecera de búsqueda (resultado/resultados) y de la barra de estado (marcado/marcados, cortado/cortados) cambia de reglas: en inglés \"marked\" y \"cut\" son invariables y solo \"item\"/\"items\" y \"result\"/\"results\" pluralizan.",
+        "NO toques src/app/**, src/fs/** ni src/main.rs.",
+        "Comentarios y doc-comments SIEMPRE en español."
+      ],
+      "verify": ["cargo test --test ui_modal", "cargo test --test ui_panes", "cargo test --test ui_statusbar", "cargo test ui::"]
     },
     {
       "id": 6,
-      "title": "Servicio de pesos en segundo plano",
-      "wave": "B",
+      "title": "Traducir la interfaz: errores de operación, formatos y --help",
+      "wave": "C",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [3],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/sizer.rs"] },
-      "produces": "SizeState, SizeService (new/request/bump_generation/get/set/invalidate/active_jobs), dir_size",
-      "consumed_by": [8, 9, 10, 11],
-      "critical": "Cancelación por generación, caché con mtime, progreso parcial, no seguir enlaces simbólicos, marcar approx cuando algo es ilegible.",
-      "verify": ["cargo test fs::sizer"]
+      "status": "done",
+      "files": {
+        "modify": ["src/fs/ops.rs", "src/fs/format.rs", "src/fs/listing.rs", "src/main.rs"]
+      },
+      "produces": "Los mensajes de OpError, las fechas relativas, las etiquetas de orden y el texto de --help, en inglés.",
+      "detalle": [
+        "Los `#[error(...)]` de OpError se leen en un toast o en el informe de fallos: son interfaz. Tradúcelos con el glossary.",
+        "También los dos `io::Error::other(...)` de `rename`, por el mismo motivo.",
+        "`format::modified`: hoy/ayer/hace N días → today/yesterday/N days ago. El formato largo ya usa `%d %b %Y`, que jiff da en inglés: no hay nada que cambiar ahí.",
+        "`SortKey::label`: nombre/peso/fecha/tipo → name/size/date/kind. Actualiza el doc-comment de la función, que cita los cuatro valores.",
+        "`help_text()` de main.rs y su test inline. Traducción propuesta: título \"fm — a terminal file manager\", secciones \"USAGE:\"/\"OPTIONS:\", \"fm [OPTIONS] [DIRECTORY]\", \"--icons     use Nerd Font icons instead of unicode glyphs\", \"-h, --help  show this help\" y el cierre \"Inside the app, \\\"?\\\" opens the full list of shortcuts.\"",
+        "Los mensajes de assert de los tests son diagnóstico para quien programa, no interfaz: se quedan en español.",
+        "NO toques src/app/** ni src/ui/**.",
+        "Comentarios y doc-comments SIEMPRE en español."
+      ],
+      "verify": ["cargo test fs::", "cargo test --bin fm"]
     },
     {
       "id": 7,
-      "title": "Búsqueda local y recursiva",
-      "wave": "B",
-      "parallel": true,
-      "depends_on": [1, 3],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/search.rs"] },
-      "produces": "SEARCH_PATH_LIMIT, Query, filter_local, rank_paths, RecursiveSearch",
-      "consumed_by": [13],
-      "critical": "El walker debe llevar TODOS los filtros de ignore desactivados: un archivo que existe en disco tiene que poder encontrarse.",
-      "verify": ["cargo test fs::search"]
-    },
-    {
-      "id": 8,
-      "title": "Estado de la aplicación y navegación",
-      "wave": "C",
-      "parallel": false,
-      "depends_on": [2, 3, 4, 5, 6, 7],
-      "commit": true,
-      "status": "pending",
-      "files": {
-        "modify": ["src/app.rs", "src/main.rs", "Cargo.toml"],
-        "create": ["src/lib.rs", "tests/navegacion.rs"]
-      },
-      "produces": "App completo en modo Normal, Flow, Mode, Modal, PendingAction, Severity, Toast, Cut, SearchResults",
-      "consumed_by": [9, 10, 11, 12, 13, 14, 15],
-      "critical": "Añade [lib] y src/lib.rs para que tests/ pueda importar el crate. Encolar pesos solo de lo visible. Anclar el cursor al path al reordenar por peso.",
-      "verify": ["cargo test --test navegacion", "cargo test"]
-    },
-    {
-      "id": 9,
-      "title": "Las tres columnas",
+      "title": "Verificación final y documentación",
       "wave": "D",
-      "parallel": true,
-      "depends_on": [8],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/panes.rs"], "create": ["tests/ui_panes.rs"] },
-      "produces": "render_panes",
-      "verify": ["cargo test --test ui_panes"]
-    },
-    {
-      "id": 10,
-      "title": "Vista previa",
-      "wave": "D",
-      "parallel": true,
-      "depends_on": [8],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/preview.rs"] },
-      "produces": "Preview, compute, render_preview",
-      "verify": ["cargo test ui::preview"]
-    },
-    {
-      "id": 11,
-      "title": "Barra de estado y toasts",
-      "wave": "D",
-      "parallel": true,
-      "depends_on": [8],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/statusbar.rs"], "create": ["tests/ui_statusbar.rs"] },
-      "produces": "render_statusbar",
-      "verify": ["cargo test --test ui_statusbar"]
-    },
-    {
-      "id": 12,
-      "title": "Modales",
-      "wave": "D",
-      "parallel": true,
-      "depends_on": [8],
-      "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/modal.rs"], "create": ["tests/ui_modal.rs"] },
-      "produces": "render_modal, centered",
-      "consumed_by": [14],
-      "verify": ["cargo test --test ui_modal"]
-    },
-    {
-      "id": 13,
-      "title": "Cablear la búsqueda",
-      "wave": "E",
       "parallel": false,
-      "depends_on": [7, 8, 9, 11],
+      "depends_on": [4, 5, 6],
       "commit": true,
-      "status": "pending",
-      "files": { "modify": ["src/app.rs"], "create": ["tests/busqueda.rs"] },
-      "produces": "Modo Search funcional con la regla del asterisco",
-      "critical": "El subárbol se recorre una sola vez por sesión de búsqueda; los caracteres siguientes refiltran en memoria.",
-      "verify": ["cargo test --test busqueda", "cargo test"]
-    },
-    {
-      "id": 14,
-      "title": "Cablear las operaciones y sus confirmaciones",
-      "wave": "E",
-      "parallel": false,
-      "depends_on": [4, 8, 12, 13],
-      "commit": true,
-      "status": "pending",
-      "files": { "modify": ["src/app.rs"], "create": ["tests/operaciones.rs"] },
-      "produces": "Renombrar, cortar/pegar, papelera y borrado permanente, todos tras modal",
-      "critical": "Ninguna operación toca el disco sin confirmación previa. Esc siempre cancela sin ejecutar.",
-      "verify": ["cargo test --test operaciones", "cargo test"]
-    },
-    {
-      "id": 15,
-      "title": "Pulido y documentación",
-      "wave": "E",
-      "parallel": false,
-      "depends_on": [13, 14],
-      "commit": true,
-      "status": "pending",
-      "files": { "modify": ["src/main.rs", "src/app.rs"], "create": ["README.md"] },
-      "produces": "--help, --icons, README y verificación final de la suite completa",
+      "status": "done",
+      "files": { "modify": ["README.md", "docs/context/README.md"] },
+      "produces": "Suite verde, clippy limpio, release compilable y la documentación al día con la estructura y los textos nuevos.",
+      "detalle": [
+        "README.md sigue en español (documenta el proyecto, no es interfaz), pero la muestra de pantalla de la barra de estado y cualquier cita literal de un texto de la aplicación tienen que reflejar lo que ahora se ve en inglés.",
+        "docs/context/README.md: actualiza el mapa de archivos y la tabla de líneas por archivo, que es justo lo que la modularización acaba de cambiar.",
+        "Barre el árbol buscando texto visible en español que se le haya escapado a las tres tareas de la ola C.",
+        "Comprueba que no ha quedado ningún comentario traducido al inglés por error.",
+        "Hallazgos anotados por las olas anteriores, que se dejaron sin tocar a propósito para que aquellos commits fueran movimientos puros:",
+        "  (a) El comentario de bloque de src/app/editing.rs dice «Estas tres funciones son las únicas que lo mueven» y son CUATRO: insertar y borrar_atras también escriben en *cursor. Corrígelo.",
+        "  (b) Quedan comentarios de andamiaje del plan de construcción original, ya sin sentido: «TAREA 10:» sobre el mod tests de app/, y los «TAREA 2/3/5/11: aquí solo están las firmas» de fs/format.rs, fs/listing.rs, fs/entry.rs, ui/theme.rs y ui/statusbar.rs. Son falsos además de obsoletos —esos archivos hace tiempo que no son solo firmas—. Bórralos dejando el resto del doc-comment.",
+        "  (c) El enum Job lleva un enlace intra-doc a [`App::confirm`], que es privado y solo resuelve con --document-private-items. Es preexistente; déjalo salvo que sea trivial."
+      ],
       "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
     }
   ]

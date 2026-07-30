@@ -16,10 +16,9 @@ use ignore::{WalkBuilder, WalkState};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
+use crate::config::SEARCH_PATH_LIMIT;
 use crate::event::AppEvent;
 use crate::fs::entry::Entry;
-
-pub const SEARCH_PATH_LIMIT: usize = 200_000;
 
 #[derive(Debug, Clone, Default)]
 pub struct Query {
