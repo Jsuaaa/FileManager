@@ -1,16 +1,14 @@
-mod app;
-mod event;
-mod fs;
-mod ui;
-
+//! Arranque de la terminal y bucle de eventos. Todo lo demás vive en la
+//! librería `fm` (`src/lib.rs`), que es lo que testea `tests/`.
 use std::panic;
 use std::path::PathBuf;
 
 use anyhow::Result;
 use ratatui::DefaultTerminal;
 
-use crate::app::{App, Flow};
-use crate::event::Events;
+use fm::app::{App, Flow};
+use fm::event::Events;
+use fm::ui;
 
 /// Restaura la terminal pase lo que pase. Sin esto, un panic deja la shell inutilizable.
 struct TerminalGuard;

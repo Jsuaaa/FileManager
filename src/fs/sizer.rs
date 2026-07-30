@@ -6,13 +6,6 @@
 //! una función pura y testeable, y no se satura el disco externo con E/S
 //! aleatoria.
 //!
-//! Este worktree solo contiene la tarea 6: el resto del árbol (navegación,
-//! refresco tras operaciones, barra de estado) que va a llamar a la mayoría
-//! de esta API todavía no existe aquí, así que casi todo salvo `new` queda
-//! sin invocar en este binario aislado. Cada punto sin llamador lleva su
-//! propio `#[allow(dead_code)]` con el motivo, en vez de un `allow` de
-//! módulo que además taparía código muerto genuino que se añada más
-//! adelante en este archivo.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -26,25 +19,18 @@ use crate::event::AppEvent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizeState {
-    // `get` construye este valor en un miss de caché, pero `get` en sí no
-    // tiene llamador todavía en este worktree (llega con la tarea 8).
-    #[allow(dead_code)]
     Pending,
     Computing(u64),
     Done { bytes: u64, approx: bool },
     Partial(u64),
-    // Reservada para cuando el productor de errores de las tareas 8-11
-    // marque un cálculo como fallido sin resultado parcial aprovechable;
-    // `format.rs` ya sabe formatearlo, pero nadie lo construye aún.
-    #[allow(dead_code)]
+    // Un cálculo fallido sin resultado parcial aprovechable. `format.rs` ya
+    // sabe pintarlo («—»), pero hoy nadie lo construye: `dir_size` degrada a
+    // `Done { approx: true }` en vez de rendirse.
     Failed,
 }
 
 impl SizeState {
     /// Solo `Done`.
-    // Sin llamador en este worktree; lo usará quien necesite el número
-    // crudo en vez del `SizeState` completo (p. ej. ordenar por tamaño).
-    #[allow(dead_code)]
     pub fn bytes(self) -> Option<u64> {
         match self {
             SizeState::Done { bytes, .. } => Some(bytes),
@@ -58,19 +44,11 @@ struct Job {
     generation: u64,
 }
 
-// Sus campos solo se leen dentro de `get`/`request`/`invalidate`, que
-// todavía no tienen llamador en este worktree (tarea 8 lo cablea).
-#[allow(dead_code)]
 struct CacheEntry {
     state: SizeState,
     mtime: Option<SystemTime>,
 }
 
-// Los hilos que arranca `new` sí usan sus propios `Arc::clone` de estos
-// campos; lo que no tiene llamador todavía es leerlos de vuelta a través
-// de `self` (`request`/`bump_generation`/`get`/`set`/`invalidate`/
-// `active_jobs`), que llega con las tareas 8-11.
-#[allow(dead_code)]
 pub struct SizeService {
     tx_job: Sender<Job>,
     cache: Arc<Mutex<HashMap<PathBuf, CacheEntry>>>,
@@ -153,9 +131,6 @@ impl SizeService {
 
     /// Encola solo lo que hace falta: lo ya calculado y vigente se salta, y lo
     /// que ya está en cola no se duplica.
-    // Lo ejercitan los tests de este archivo; sin llamador en el binario
-    // todavía — lo tendrá `reload`/navegación en la tarea 8.
-    #[allow(dead_code)]
     pub fn request(&self, paths: &[PathBuf]) {
         let generation = self.generation.load(Ordering::Relaxed);
         for path in paths {
@@ -177,17 +152,11 @@ impl SizeService {
 
     /// Invalida todo el trabajo en vuelo. Se llama al cambiar de directorio
     /// para que un escaneo enorme no siga machacando el disco.
-    // Sin llamador ni siquiera en los tests de este archivo; lo disparará
-    // la navegación (tarea 8) al cambiar de directorio.
-    #[allow(dead_code)]
     pub fn bump_generation(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.queued.lock().unwrap().clear();
     }
 
-    // Lo ejercitan los tests de este archivo; sin llamador en el binario
-    // todavía — lo tendrá el renderizado de la lista (tareas 8-9).
-    #[allow(dead_code)]
     pub fn get(&self, path: &Path) -> SizeState {
         self.cache
             .lock()
@@ -197,9 +166,8 @@ impl SizeService {
             .unwrap_or(SizeState::Pending)
     }
 
-    // Lo ejercitan los tests de este archivo; sin llamador en el binario
-    // todavía — lo tendrá quien precargue resultados conocidos (tarea 8).
-    #[allow(dead_code)]
+    /// Los workers solo cachean el resultado final; el progreso parcial que
+    /// llega por `AppEvent::Size` lo guarda aquí el bucle de la aplicación.
     pub fn set(&self, path: &Path, state: SizeState) {
         self.cache
             .lock()
@@ -207,11 +175,9 @@ impl SizeService {
             .insert(path.to_path_buf(), CacheEntry { state, mtime: mtime_of(path) });
     }
 
-    // Lo ejercitan los tests de este archivo; sin llamador en el binario
-    // todavía — lo tendrán las operaciones de archivo (tarea 10) tras
-    // mover/borrar/copiar, para que el peso de las carpetas afectadas se
-    // recalcule en vez de quedarse con un valor obsoleto.
-    #[allow(dead_code)]
+    /// Lo llama `R` (refrescar) y, tras mover/borrar/copiar, las operaciones
+    /// de archivo (tarea 14), para que el peso de las carpetas afectadas se
+    /// recalcule en vez de quedarse con un valor obsoleto.
     pub fn invalidate(&self, path: &Path) {
         let mut cache = self.cache.lock().unwrap();
         cache.remove(path);
@@ -223,10 +189,8 @@ impl SizeService {
         }
     }
 
-    // Sin llamador ni siquiera en los tests de este archivo; lo leerá la
-    // barra de estado (tarea 11) para mostrar cuántos cálculos siguen en
-    // vuelo.
-    #[allow(dead_code)]
+    /// Sin llamador todavía: lo leerá la barra de estado (tarea 11) para
+    /// mostrar cuántos cálculos siguen en vuelo.
     pub fn active_jobs(&self) -> usize {
         self.active.load(Ordering::Relaxed)
     }

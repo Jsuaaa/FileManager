@@ -1,23 +1,30 @@
 //! Estado de la aplicación y traducción de eventos a mutaciones.
 //!
-//! TAREA 8: aquí están todos los tipos ya definitivos, pero de los métodos de
-//! `App` solo están hechos `new` (lo mínimo para arrancar) y `on_event` (salir
-//! con `q`). El resto son cuerpos por rellenar.
-#![allow(dead_code, unused_variables)]
+//! El modo normal (navegar, marcar, ordenar) está completo. Los modos con
+//! estado propio —búsqueda (tarea 13) y modales (tarea 14)— todavía no tienen
+//! mapa de teclas: hasta que lo tengan, cualquier tecla los cierra para que la
+//! aplicación no se quede atrapada en ellos.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crossbeam_channel::Sender;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
 use crate::event::AppEvent;
 use crate::fs::entry::Entry;
-use crate::fs::listing::ListOptions;
+use crate::fs::listing::{self, ListOptions, SortKey};
 use crate::fs::search::{Query, RecursiveSearch};
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::Preview;
+
+/// Un toast dura unos cuatro segundos, y el tick va a 120 ms.
+const TOAST_FRAMES: u16 = 33;
+
+/// Filas de más allá del viewport cuyo peso se pide por adelantado, para que
+/// desplazarse una fila no deje un hueco sin calcular.
+const SIZE_MARGIN: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -135,10 +142,8 @@ pub struct App {
 impl App {
     pub fn new(cwd: PathBuf, icons: bool, tx: Sender<AppEvent>) -> anyhow::Result<App> {
         let sizes = SizeService::new(4, tx.clone());
-        let app = App {
+        let mut app = App {
             cwd,
-            // TAREA 8: aquí va `reload()`, que llena `entries`, `filtered`,
-            // el listado del padre, la vista previa y pide los pesos visibles.
             entries: Vec::new(),
             filtered: Vec::new(),
             cursor: 0,
@@ -159,57 +164,290 @@ impl App {
             viewport: 20,
             tx,
         };
+        app.reload();
         Ok(app)
     }
 
     pub fn on_event(&mut self, ev: AppEvent) -> Flow {
         match ev {
-            AppEvent::Key(k) => match k.code {
-                KeyCode::Char('q') | KeyCode::Esc => Flow::Quit,
-                _ => Flow::Continue,
-            },
-            AppEvent::Tick => {
-                self.frame = self.frame.wrapping_add(1);
+            AppEvent::Key(k) => self.on_key(k),
+            // El bucle principal redibuja tras cada lote de eventos y
+            // `ui::render` recalcula `viewport`, así que no hay nada que hacer.
+            AppEvent::Resize(_, _) => Flow::Continue,
+            AppEvent::Size { path, state } => {
+                // El worker solo cachea el resultado final; el progreso parcial
+                // hay que guardarlo aquí o la lista nunca lo vería crecer.
+                let antes = self.sizes.get(&path).bytes();
+                self.sizes.set(&path, state);
+                // Reordenar solo si cambió la clave de ordenación de ese path.
+                // Los avisos de progreso llegan cada 100 ms por worker y no
+                // aportan bytes (`bytes()` solo es `Some` en `Done`), así que
+                // reordenar con cada uno sería reordenar la carpeta entera
+                // decenas de veces por segundo para dejarla igual.
+                if self.opts.sort == SortKey::Size && antes != state.bytes() {
+                    self.resort();
+                }
                 Flow::Continue
             }
-            _ => Flow::Continue,
+            // TAREA 13: los lotes de la búsqueda recursiva.
+            AppEvent::SearchBatch { .. } => Flow::Continue,
+            // TAREA 14: el progreso y el informe de las operaciones de archivo.
+            AppEvent::OpProgress { .. } | AppEvent::OpDone { .. } => Flow::Continue,
+            AppEvent::Tick => {
+                self.frame = self.frame.wrapping_add(1);
+                if let Some(t) = &mut self.toast {
+                    t.frames = t.frames.saturating_sub(1);
+                    if t.frames == 0 {
+                        self.toast = None;
+                    }
+                }
+                Flow::Continue
+            }
         }
     }
 
+    fn on_key(&mut self, k: KeyEvent) -> Flow {
+        if !matches!(self.mode, Mode::Normal) {
+            // TAREAS 12-14: la búsqueda y los modales traen su propio mapa de
+            // teclas. Hasta entonces cualquier tecla los cierra, para que `?`
+            // no deje la aplicación encerrada en la ayuda.
+            self.mode = Mode::Normal;
+            return Flow::Continue;
+        }
+        self.on_key_normal(k)
+    }
+
+    fn on_key_normal(&mut self, k: KeyEvent) -> Flow {
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            let media = (self.viewport / 2).max(1) as isize;
+            match k.code {
+                KeyCode::Char('d') => self.move_cursor(media),
+                KeyCode::Char('u') => self.move_cursor(-media),
+                KeyCode::Char('a') => self.mark_all(),
+                _ => {}
+            }
+            return Flow::Continue;
+        }
+
+        match k.code {
+            KeyCode::Char('q') => return Flow::Quit,
+
+            KeyCode::Char('j') | KeyCode::Down => self.move_cursor(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_cursor(-1),
+            KeyCode::Char('h') | KeyCode::Left => self.leave(),
+            KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.enter(),
+            KeyCode::Char('g') => self.set_cursor(0),
+            KeyCode::Char('G') => self.set_cursor(self.filtered.len().saturating_sub(1)),
+            KeyCode::Char('~') => {
+                if let Some(home) = dirs::home_dir() {
+                    self.goto(home);
+                }
+            }
+
+            KeyCode::Char('.') => {
+                self.opts.show_hidden = !self.opts.show_hidden;
+                self.reload();
+            }
+            KeyCode::Char('s') => {
+                self.opts.sort = self.opts.sort.next();
+                self.resort();
+            }
+            KeyCode::Char('S') => {
+                self.opts.reverse = !self.opts.reverse;
+                self.resort();
+            }
+            KeyCode::Char('R') => {
+                // El peso cacheado de la carpeta (y el de sus ancestros) deja
+                // de valer: al releer se recalcula en vez de servirse la copia.
+                self.sizes.invalidate(&self.cwd);
+                self.reload();
+            }
+
+            KeyCode::Char(' ') => {
+                if let Some(e) = self.selected() {
+                    let path = e.path.clone();
+                    if !self.marks.remove(&path) {
+                        self.marks.insert(path);
+                    }
+                }
+                self.move_cursor(1);
+            }
+            KeyCode::Esc => self.marks.clear(),
+            KeyCode::Char('?') => self.mode = Mode::Modal(Modal::Help),
+
+            _ => {}
+        }
+        Flow::Continue
+    }
+
     pub fn selected(&self) -> Option<&Entry> {
-        todo!("TAREA 8")
+        self.filtered.get(self.cursor).and_then(|i| self.entries.get(*i))
     }
 
     /// Marcados, o el del cursor si no hay marcas.
     pub fn targets(&self) -> Vec<PathBuf> {
-        todo!("TAREA 8")
+        if self.marks.is_empty() {
+            self.selected().map(|e| vec![e.path.clone()]).unwrap_or_default()
+        } else {
+            let mut v: Vec<PathBuf> = self.marks.iter().cloned().collect();
+            v.sort();
+            v
+        }
     }
 
     pub fn move_cursor(&mut self, delta: isize) {
-        todo!("TAREA 8")
+        if self.filtered.is_empty() {
+            self.cursor = 0;
+            return;
+        }
+        let ultimo = (self.filtered.len() - 1) as isize;
+        let destino = (self.cursor as isize).saturating_add(delta).clamp(0, ultimo);
+        self.set_cursor(destino as usize);
     }
 
     pub fn enter(&mut self) {
-        todo!("TAREA 8")
+        let Some(e) = self.selected() else { return };
+        let (path, nombre, es_dir) = (e.path.clone(), e.name.clone(), e.is_dir());
+        // `Enter` cierra el momento de selección: o se cambia de carpeta —y las
+        // marcas de la que se deja ya no aplican— o el archivo pasa a manos de
+        // otra aplicación. En ambos casos las marcas dejan de tener sentido.
+        self.marks.clear();
+        if es_dir {
+            self.goto(path);
+        } else if let Err(err) = open::that(&path) {
+            self.toast(format!("No se pudo abrir «{nombre}»: {err}"), Severity::Warn);
+        }
     }
 
     pub fn leave(&mut self) {
-        todo!("TAREA 8")
+        // El padre de una ruta relativa de un solo componente (`fm .`) es la
+        // ruta vacía, que no es un directorio: sin el filtro, salir dejaría la
+        // aplicación en un listado vacío del que ya no se puede volver.
+        let padre = self.cwd.parent().filter(|p| !p.as_os_str().is_empty());
+        let Some(padre) = padre.map(PathBuf::from) else { return };
+        let desde = self.cwd.clone();
+        self.goto(padre);
+        // El cursor queda sobre la carpeta de la que se acaba de salir.
+        if self.select_path(&desde) {
+            self.update_preview();
+            self.request_visible_sizes();
+        }
     }
 
     pub fn goto(&mut self, dir: PathBuf) {
-        todo!("TAREA 8")
+        // Cancela los escaneos en vuelo del directorio que abandonamos.
+        self.sizes.bump_generation();
+        self.marks.clear();
+        self.last_query = None;
+        self.cwd = dir;
+        self.reload();
     }
 
+    /// Relee `cwd` y el padre, reconstruye el filtro y pide los pesos visibles.
     pub fn reload(&mut self) {
-        todo!("TAREA 8")
+        let anterior = self.selected().map(|e| e.path.clone());
+        // Un directorio ilegible es un caso normal, no un fallo: se queda vacío.
+        self.entries = listing::read_dir(&self.cwd, &self.opts).unwrap_or_default();
+        self.filtered = (0..self.entries.len()).collect();
+
+        self.parent_entries = match self.cwd.parent() {
+            Some(p) => listing::read_dir(p, &self.opts).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        self.parent_cursor = self
+            .parent_entries
+            .iter()
+            .position(|e| e.path == self.cwd)
+            .unwrap_or(0);
+
+        // El cursor se ancla al path, no al índice: así reordenar por peso no
+        // lo hace saltar de elemento.
+        self.cursor = anterior
+            .and_then(|p| self.filtered.iter().position(|i| self.entries[*i].path == p))
+            .unwrap_or(0);
+        self.clamp_cursor();
+        self.update_preview();
+        self.request_visible_sizes();
     }
 
     pub fn toast(&mut self, text: impl Into<String>, severity: Severity) {
-        todo!("TAREA 8")
+        self.toast = Some(Toast { text: text.into(), severity, frames: TOAST_FRAMES });
     }
 
+    /// Solo se piden los pesos de lo que se ve, más un margen. Entrar en una
+    /// carpeta con quinientas subcarpetas no debe lanzar quinientos escaneos.
     pub fn request_visible_sizes(&mut self) {
-        todo!("TAREA 8")
+        let inicio = self.cursor.saturating_sub(SIZE_MARGIN);
+        let fin = (self.cursor + self.viewport + SIZE_MARGIN).min(self.filtered.len());
+        let pendientes: Vec<PathBuf> = self.filtered[inicio.min(fin)..fin]
+            .iter()
+            .map(|i| &self.entries[*i])
+            .filter(|e| e.is_dir())
+            .map(|e| e.path.clone())
+            .collect();
+        self.sizes.request(&pendientes);
+    }
+
+    /// Reordena con el criterio actual dejando el cursor sobre el mismo
+    /// elemento: la lista se reorganiza bajo el cursor, no al revés.
+    fn resort(&mut self) {
+        let anterior = self.selected().map(|e| e.path.clone());
+        listing::sort_entries(&mut self.entries, &self.opts, |p| self.sizes.get(p).bytes());
+        // TAREA 13: cuando haya un filtro de búsqueda activo, `filtered` es un
+        // subconjunto reordenado por puntuación y habrá que remapearlo por path
+        // en vez de reconstruirlo entero.
+        self.filtered = (0..self.entries.len()).collect();
+        if let Some(p) = anterior {
+            self.select_path(&p);
+        }
+        self.clamp_cursor();
+        self.update_preview();
+        self.request_visible_sizes();
+    }
+
+    /// Pone el cursor sobre `path` si sigue visible. Devuelve si lo encontró.
+    fn select_path(&mut self, path: &Path) -> bool {
+        let encontrado = self
+            .filtered
+            .iter()
+            .position(|i| self.entries.get(*i).is_some_and(|e| e.path == path));
+        if let Some(i) = encontrado {
+            self.cursor = i;
+        }
+        encontrado.is_some()
+    }
+
+    fn set_cursor(&mut self, i: usize) {
+        self.cursor = i;
+        self.clamp_cursor();
+        self.update_preview();
+        self.request_visible_sizes();
+    }
+
+    fn clamp_cursor(&mut self) {
+        let ultimo = self.filtered.len().saturating_sub(1);
+        if self.cursor > ultimo {
+            self.cursor = ultimo;
+        }
+    }
+
+    fn mark_all(&mut self) {
+        for i in &self.filtered {
+            if let Some(e) = self.entries.get(*i) {
+                self.marks.insert(e.path.clone());
+            }
+        }
+    }
+
+    /// Recalcula la vista previa del elemento bajo el cursor.
+    fn update_preview(&mut self) {
+        // TAREA 10: `ui::preview::compute` todavía es un `todo!()`, así que de
+        // momento solo se limpia —si no, quedaría colgada la vista previa del
+        // elemento anterior—. En cuanto esa tarea lo implemente, el cuerpo es:
+        //     self.preview = match self.selected() {
+        //         Some(e) => preview::compute(e, &self.opts, self.viewport),
+        //         None => Preview::None,
+        //     };
+        self.preview = Preview::None;
     }
 }
