@@ -11,13 +11,57 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Mode};
 use crate::fs::format;
+use crate::fs::search::Query;
 use crate::ui::theme;
 
 pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
     let [info, aviso] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
 
-    // Izquierda: cuántos hay, cuánto pesan y cómo están ordenados.
+    // Mientras se busca, la mitad izquierda es la línea de entrada: lo que se
+    // está escribiendo pesa más que unos conteos que vuelven al cerrarla.
+    let izquierda = match &app.mode {
+        Mode::Search { query, .. } => entrada(query),
+        _ => resumen(app),
+    };
+
+    let derecha = match &app.mode {
+        Mode::Search { .. } => "enter aceptar · esc cancelar",
+        Mode::Modal(_) => "enter confirmar · esc cancelar",
+        Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
+    };
+
+    let derecha_width = derecha.width() as u16 + 1;
+    let [zi, zd] = Layout::horizontal([Constraint::Min(20), Constraint::Length(derecha_width)])
+        .areas(info);
+    frame.render_widget(Paragraph::new(Line::from(izquierda)), zi);
+    frame.render_widget(
+        Paragraph::new(Line::styled(derecha, Style::new().fg(Color::DarkGray)))
+            .right_aligned(),
+        zd,
+    );
+
+    // Segunda línea: el toast, si lo hay.
+    if let Some(t) = &app.toast {
+        frame.render_widget(
+            Paragraph::new(Line::styled(format!(" {}", t.text), theme::severity_style(t.severity))),
+            aviso,
+        );
+    }
+}
+
+/// La consulta tal cual se está escribiendo, con el `*` a la vista si lo hay:
+/// el alcance de la búsqueda es lo que se teclea, así que tiene que leerse.
+fn entrada(query: &Query) -> Vec<Span<'static>> {
+    vec![
+        Span::styled(" /", Style::new().fg(Color::DarkGray)),
+        Span::styled(query.raw.clone(), Style::new().fg(theme::ACCENT)),
+        Span::styled("▏", Style::new().fg(theme::ACCENT)),
+    ]
+}
+
+/// Cuántos hay, cuánto pesan y cómo están ordenados.
+fn resumen(app: &App) -> Vec<Span<'static>> {
     let total: u64 = app
         .filtered
         .iter()
@@ -51,28 +95,5 @@ pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
             Style::new().fg(Color::Magenta),
         ));
     }
-
-    let derecha = match &app.mode {
-        Mode::Search { .. } => "enter aceptar · esc cancelar",
-        Mode::Modal(_) => "enter confirmar · esc cancelar",
-        Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
-    };
-
-    let derecha_width = derecha.width() as u16 + 1;
-    let [zi, zd] = Layout::horizontal([Constraint::Min(20), Constraint::Length(derecha_width)])
-        .areas(info);
-    frame.render_widget(Paragraph::new(Line::from(izquierda)), zi);
-    frame.render_widget(
-        Paragraph::new(Line::styled(derecha, Style::new().fg(Color::DarkGray)))
-            .right_aligned(),
-        zd,
-    );
-
-    // Segunda línea: el toast, si lo hay.
-    if let Some(t) = &app.toast {
-        frame.render_widget(
-            Paragraph::new(Line::styled(format!(" {}", t.text), theme::severity_style(t.severity))),
-            aviso,
-        );
-    }
+    izquierda
 }

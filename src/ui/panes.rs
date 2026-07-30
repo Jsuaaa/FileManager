@@ -8,7 +8,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, List, ListItem, Padding};
 
-use crate::app::App;
+use crate::app::{App, Mode, SEARCH_RANK_LIMIT, SearchResults};
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::ui::preview;
@@ -67,8 +67,54 @@ fn fila(app: &App, e: &Entry, ancho: u16, marked: bool) -> ListItem<'static> {
     ]))
 }
 
+/// La cabecera del buscador recursivo: cuántos resultados hay, el spinner
+/// mientras el recorrido sigue vivo y el aviso si topó con el límite de rutas
+/// —sin él, lo que se ve parecería ser todo lo que hay—.
+fn cabecera_busqueda(results: &SearchResults, frame: usize) -> String {
+    let n = results.ranked.len();
+    let spinner = if results.done {
+        String::new()
+    } else {
+        format!("{} ", theme::SPINNER[frame % theme::SPINNER.len()])
+    };
+    // `rank_paths` recorta a `SEARCH_RANK_LIMIT`: al llegar al tope, el
+    // conteo lleva un `+` porque hay más coincidencias sin mostrar.
+    let mas = if n >= SEARCH_RANK_LIMIT { "+" } else { "" };
+    let plural = if n == 1 { "resultado" } else { "resultados" };
+    let limite = if results.truncated { " · límite alcanzado" } else { "" };
+    format!("{spinner}{n}{mas} {plural}{limite}")
+}
+
 fn render_current(frame: &mut Frame, area: Rect, app: &mut App) {
     let ancho_interior = area.width.saturating_sub(4);
+
+    // Buscando en todo el subárbol, la columna central deja de ser la carpeta
+    // actual: enseña los resultados del recorrido, cada uno con su ruta
+    // relativa, truncada por la izquierda porque de una ruta importa el final.
+    if let Mode::Search { query, results, cursor } = &app.mode
+        && query.is_recursive()
+    {
+        let items: Vec<ListItem> = results
+            .ranked
+            .iter()
+            .map(|p| {
+                let rel = p.strip_prefix(&app.cwd).unwrap_or(p);
+                let texto = format::truncate_left(&rel.to_string_lossy(), ancho_interior as usize);
+                ListItem::new(Line::raw(texto))
+            })
+            .collect();
+
+        let seleccionado = (!results.ranked.is_empty())
+            .then(|| (*cursor).min(results.ranked.len().saturating_sub(1)));
+        let list = List::new(items)
+            .block(marco(cabecera_busqueda(results, app.frame), true, area.width))
+            .highlight_style(Style::new().bg(theme::ACCENT).fg(ratatui::style::Color::Black));
+
+        app.list_state.select(seleccionado);
+        frame.render_stateful_widget(list, area, &mut app.list_state);
+        return;
+    }
+
     let items: Vec<ListItem> = app
         .filtered
         .iter()

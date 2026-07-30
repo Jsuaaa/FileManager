@@ -1,11 +1,11 @@
 //! Estado de la aplicación y traducción de eventos a mutaciones.
 //!
-//! El modo normal (navegar, marcar, ordenar) está completo. Los modos con
-//! estado propio —búsqueda (tarea 13) y modales (tarea 14)— todavía no tienen
-//! mapa de teclas: hasta que lo tengan, cualquier tecla los cierra para que la
-//! aplicación no se quede atrapada en ellos.
+//! El modo normal (navegar, marcar, ordenar) y el de búsqueda están completos.
+//! Los modales (tarea 14) todavía no tienen mapa de teclas: hasta que lo
+//! tengan, cualquier tecla los cierra para que la aplicación no se quede
+//! atrapada en ellos.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use ratatui::widgets::ListState;
 use crate::event::AppEvent;
 use crate::fs::entry::Entry;
 use crate::fs::listing::{self, ListOptions, SortKey};
-use crate::fs::search::{Query, RecursiveSearch};
+use crate::fs::search::{self, Query, RecursiveSearch, SEARCH_PATH_LIMIT};
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::{self, Preview};
 
@@ -32,6 +32,11 @@ const SIZE_MARGIN: usize = 10;
 /// cruza el cursor; sin este margen, cada una leería un archivo del disco
 /// para mostrar un fotograma que nadie llega a ver.
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
+
+/// Cuántas rutas de una búsqueda recursiva se puntúan y se muestran. Ordenar
+/// doscientas mil en cada pulsación sería trabajo tirado: nadie mira más allá
+/// de las primeras.
+pub const SEARCH_RANK_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -141,6 +146,12 @@ pub struct App {
     pub toast: Option<Toast>,
     pub last_query: Option<String>,
     pub search: Option<RecursiveSearch>,
+    /// Instantánea de la columna central tomada al abrir el buscador —lo que
+    /// se veía y sobre qué estaba el cursor—, para que `Esc` la devuelva
+    /// exactamente como estaba. Se guarda por path y no por índice porque
+    /// `entries` puede reordenarse mientras se busca: basta con que llegue un
+    /// peso con la ordenación por tamaño activa.
+    search_backup: Option<(Vec<PathBuf>, Option<PathBuf>)>,
     pub icons: bool,
     /// Si es `false`, `enter()` no entrega los archivos a la aplicación por
     /// defecto del sistema. Los tests lo apagan: una suite no debe abrir
@@ -174,6 +185,7 @@ impl App {
             toast: None,
             last_query: None,
             search: None,
+            search_backup: None,
             icons,
             open_files: true,
             frame: 0,
@@ -205,8 +217,29 @@ impl App {
                 }
                 Flow::Continue
             }
-            // TAREA 13: los lotes de la búsqueda recursiva.
-            AppEvent::SearchBatch { .. } => Flow::Continue,
+            AppEvent::SearchBatch { paths, done } => {
+                // Solo se acumula mientras haya una búsqueda recursiva abierta:
+                // los lotes rezagados de un recorrido ya cancelado —cancelar
+                // levanta la bandera, pero el hilo aún puede tener un envío en
+                // vuelo— no deben resucitar unos resultados que ya no existen.
+                if let Mode::Search { query, results, cursor } = &mut self.mode
+                    && query.is_recursive()
+                {
+                    results.paths.extend(paths);
+                    results.done |= done;
+                    results.truncated = results.paths.len() >= SEARCH_PATH_LIMIT;
+                    // Lo que llega se puntúa contra la consulta actual: el
+                    // listado crece ya ordenado por relevancia.
+                    results.ranked = search::rank_paths(
+                        &results.paths,
+                        &self.cwd,
+                        query.pattern(),
+                        SEARCH_RANK_LIMIT,
+                    );
+                    *cursor = (*cursor).min(results.ranked.len().saturating_sub(1));
+                }
+                Flow::Continue
+            }
             // TAREA 14: el progreso y el informe de las operaciones de archivo.
             AppEvent::OpProgress { .. } | AppEvent::OpDone { .. } => Flow::Continue,
             AppEvent::Tick => {
@@ -235,10 +268,13 @@ impl App {
     }
 
     fn on_key(&mut self, k: KeyEvent) -> Flow {
+        if matches!(self.mode, Mode::Search { .. }) {
+            return self.on_key_search(k);
+        }
         if !matches!(self.mode, Mode::Normal) {
-            // TAREAS 12-14: la búsqueda y los modales traen su propio mapa de
-            // teclas. Hasta entonces cualquier tecla los cierra, para que `?`
-            // no deje la aplicación encerrada en la ayuda.
+            // TAREA 14: los modales traen su propio mapa de teclas. Hasta
+            // entonces cualquier tecla los cierra, para que `?` no deje la
+            // aplicación encerrada en la ayuda.
             self.mode = Mode::Normal;
             return Flow::Continue;
         }
@@ -291,6 +327,10 @@ impl App {
                 self.reload();
             }
 
+            KeyCode::Char('/') => self.open_search(),
+            KeyCode::Char('n') => self.jump_match(1),
+            KeyCode::Char('N') => self.jump_match(-1),
+
             KeyCode::Char(' ') => {
                 if let Some(e) = self.selected() {
                     let path = e.path.clone();
@@ -306,6 +346,164 @@ impl App {
             _ => {}
         }
         Flow::Continue
+    }
+
+    // --- Búsqueda -----------------------------------------------------------
+    //
+    // Un solo atajo, `/`; lo que se escribe decide el alcance. Sin `*` se
+    // filtra la carpeta actual en memoria; con `*` delante se recorre el
+    // subárbol entero, y ese recorrido se hace UNA sola vez por sesión: las
+    // teclas siguientes solo vuelven a puntuar lo ya recogido.
+
+    fn on_key_search(&mut self, k: KeyEvent) -> Flow {
+        match k.code {
+            KeyCode::Esc => self.cancel_search(),
+            KeyCode::Enter => self.accept_search(),
+            KeyCode::Backspace => {
+                if let Mode::Search { query, .. } = &mut self.mode {
+                    query.raw.pop();
+                }
+                self.refresh_search();
+            }
+            KeyCode::Down => self.move_search_cursor(1),
+            KeyCode::Up => self.move_search_cursor(-1),
+            // Las letras se escriben; Ctrl y Alt quedan libres para atajos.
+            KeyCode::Char(c)
+                if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                if let Mode::Search { query, .. } = &mut self.mode {
+                    query.raw.push(c);
+                }
+                self.refresh_search();
+            }
+            _ => {}
+        }
+        Flow::Continue
+    }
+
+    fn open_search(&mut self) {
+        self.search_backup = Some((self.visible_paths(), self.selected().map(|e| e.path.clone())));
+        self.mode = Mode::Search {
+            query: Query::default(),
+            results: SearchResults::default(),
+            cursor: 0,
+        };
+    }
+
+    /// Recalcula lo que se ve tras cada cambio de la consulta.
+    fn refresh_search(&mut self) {
+        let Mode::Search { query, results, cursor } = &mut self.mode else { return };
+        *cursor = 0;
+        if query.is_recursive() {
+            // En memoria y nada más: `results.paths` ya está recogido.
+            results.ranked =
+                search::rank_paths(&results.paths, &self.cwd, query.pattern(), SEARCH_RANK_LIMIT);
+            // La regla que sostiene toda la búsqueda recursiva: si el
+            // recorrido ya está en marcha, escribir no vuelve a tocar el disco.
+            if self.search.is_none() {
+                self.search = Some(RecursiveSearch::start(
+                    self.cwd.clone(),
+                    self.opts.show_hidden,
+                    self.tx.clone(),
+                ));
+            }
+        } else {
+            self.filtered = search::filter_local(&self.entries, query.pattern());
+            self.cursor = 0;
+            // Volver al alcance local invalida lo recogido: el recorrido que
+            // lo llenaba se corta aquí y lo dejaría a medias. `Drop` levanta la
+            // bandera de cancelación: nada de dejar un recorrido girando un
+            // disco externo que ya no le importa a nadie.
+            *results = SearchResults::default();
+            self.search = None;
+        }
+        self.update_preview();
+        self.request_visible_sizes();
+    }
+
+    /// `Enter`: el filtro local se queda puesto y la consulta se memoriza para
+    /// `n` / `N`; un resultado recursivo lleva a su carpeta contenedora.
+    fn accept_search(&mut self) {
+        let Mode::Search { query, results, cursor } = &self.mode else { return };
+        let recursiva = query.is_recursive();
+        let patron = query.pattern().to_string();
+        let elegido = if recursiva { results.ranked.get(*cursor).cloned() } else { None };
+
+        self.mode = Mode::Normal;
+        self.search = None;
+        self.search_backup = None;
+
+        if !recursiva {
+            // El filtro sobrevive hasta que se cambie de carpeta.
+            self.last_query = (!patron.is_empty()).then_some(patron);
+            return;
+        }
+        if let Some(destino) = elegido
+            && let Some(padre) = destino.parent()
+        {
+            self.goto(padre.to_path_buf());
+            if self.select_path(&destino) {
+                self.update_preview();
+                self.request_visible_sizes();
+            }
+        }
+    }
+
+    /// `Esc`: se cancela el recorrido y la columna central vuelve a como estaba.
+    fn cancel_search(&mut self) {
+        self.mode = Mode::Normal;
+        self.search = None;
+        self.restore_listing();
+        self.update_preview();
+        self.request_visible_sizes();
+    }
+
+    /// Deshace el filtro de la búsqueda a partir de la instantánea de paths.
+    fn restore_listing(&mut self) {
+        let Some((visibles, seleccionado)) = self.search_backup.take() else { return };
+        let indice: HashMap<&Path, usize> =
+            self.entries.iter().enumerate().map(|(i, e)| (e.path.as_path(), i)).collect();
+        // Lo que ya no exista se cae solo; el resto conserva su orden.
+        self.filtered = visibles.iter().filter_map(|p| indice.get(p.as_path()).copied()).collect();
+        self.cursor = 0;
+        if let Some(p) = seleccionado {
+            self.select_path(&p);
+        }
+        self.clamp_cursor();
+    }
+
+    /// En búsqueda recursiva el cursor recorre los resultados; en la local, la
+    /// propia columna, que ya está filtrada.
+    fn move_search_cursor(&mut self, delta: isize) {
+        if !matches!(&self.mode, Mode::Search { query, .. } if query.is_recursive()) {
+            self.move_cursor(delta);
+            return;
+        }
+        if let Mode::Search { results, cursor, .. } = &mut self.mode {
+            let ultimo = results.ranked.len().saturating_sub(1) as isize;
+            *cursor = (*cursor as isize).saturating_add(delta).clamp(0, ultimo) as usize;
+        }
+    }
+
+    /// `n` / `N`: la siguiente o anterior coincidencia de la última consulta
+    /// aceptada, sin reabrir el buscador. Se recorre la columna en su orden
+    /// visible —«siguiente» es la fila de abajo, no la de mejor puntuación— y
+    /// se da la vuelta al llegar al extremo.
+    fn jump_match(&mut self, delta: isize) {
+        let Some(consulta) = self.last_query.clone() else { return };
+        if consulta.is_empty() || self.filtered.is_empty() {
+            return;
+        }
+        let coincidencias: HashSet<usize> =
+            search::filter_local(&self.entries, &consulta).into_iter().collect();
+        let total = self.filtered.len() as isize;
+        for salto in 1..=total {
+            let i = (self.cursor as isize + delta * salto).rem_euclid(total) as usize;
+            if self.filtered.get(i).is_some_and(|e| coincidencias.contains(e)) {
+                self.set_cursor(i);
+                return;
+            }
+        }
     }
 
     pub fn selected(&self) -> Option<&Entry> {
@@ -421,17 +619,40 @@ impl App {
     /// elemento: la lista se reorganiza bajo el cursor, no al revés.
     fn resort(&mut self) {
         let anterior = self.selected().map(|e| e.path.clone());
+        // Con un filtro de búsqueda activo, `filtered` es un subconjunto: se
+        // guarda por path, porque reordenar `entries` invalida los índices, y
+        // se vuelve a tender sobre el orden nuevo. Sin él, `s` con un filtro
+        // puesto lo borraría, y basta con que llegue un peso tarde —el evento
+        // `Size` reordena— para perderlo sin haber tocado ninguna tecla.
+        let visibles: Option<HashSet<PathBuf>> =
+            self.filter_active().then(|| self.visible_paths().into_iter().collect());
+
         listing::sort_entries(&mut self.entries, &self.opts, |p| self.sizes.get(p).bytes());
-        // TAREA 13: cuando haya un filtro de búsqueda activo, `filtered` es un
-        // subconjunto reordenado por puntuación y habrá que remapearlo por path
-        // en vez de reconstruirlo entero.
-        self.filtered = (0..self.entries.len()).collect();
+
+        let todos = 0..self.entries.len();
+        self.filtered = match &visibles {
+            Some(paths) => todos.filter(|i| paths.contains(&self.entries[*i].path)).collect(),
+            None => todos.collect(),
+        };
         if let Some(p) = anterior {
             self.select_path(&p);
         }
         self.clamp_cursor();
         self.update_preview();
         self.request_visible_sizes();
+    }
+
+    /// `true` si la columna central no es el listado completo en su orden
+    /// natural, es decir: hay un filtro de búsqueda puesto.
+    fn filter_active(&self) -> bool {
+        self.filtered.iter().copied().ne(0..self.entries.len())
+    }
+
+    /// Los paths de la columna central, en el orden en que se ven. Es la
+    /// forma estable de guardarla: los índices dejan de valer en cuanto
+    /// `entries` se reordena.
+    fn visible_paths(&self) -> Vec<PathBuf> {
+        self.filtered.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.path.clone()).collect()
     }
 
     /// Pone el cursor sobre `path` si sigue visible. Devuelve si lo encontró.
