@@ -258,7 +258,11 @@
         "README.md sigue en español (documenta el proyecto, no es interfaz), pero la muestra de pantalla de la barra de estado y cualquier cita literal de un texto de la aplicación tienen que reflejar lo que ahora se ve en inglés.",
         "docs/context/README.md: actualiza el mapa de archivos y la tabla de líneas por archivo, que es justo lo que la modularización acaba de cambiar.",
         "Barre el árbol buscando texto visible en español que se le haya escapado a las tres tareas de la ola C.",
-        "Comprueba que no ha quedado ningún comentario traducido al inglés por error."
+        "Comprueba que no ha quedado ningún comentario traducido al inglés por error.",
+        "Hallazgos anotados por las olas anteriores, que se dejaron sin tocar a propósito para que aquellos commits fueran movimientos puros:",
+        "  (a) El comentario de bloque de src/app/editing.rs dice «Estas tres funciones son las únicas que lo mueven» y son CUATRO: insertar y borrar_atras también escriben en *cursor. Corrígelo.",
+        "  (b) Quedan comentarios de andamiaje del plan de construcción original, ya sin sentido: «TAREA 10:» sobre el mod tests de app/, y los «TAREA 2/3/5/11: aquí solo están las firmas» de fs/format.rs, fs/listing.rs, fs/entry.rs, ui/theme.rs y ui/statusbar.rs. Son falsos además de obsoletos —esos archivos hace tiempo que no son solo firmas—. Bórralos dejando el resto del doc-comment.",
+        "  (c) El enum Job lleva un enlace intra-doc a [`App::confirm`], que es privado y solo resuelve con --document-private-items. Es preexistente; déjalo salvo que sea trivial."
       ],
       "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
     }
