@@ -6,6 +6,10 @@
 //! `fs::ops` sin que el usuario haya aceptado antes el diálogo que la
 //! describe, y `Esc` cierra cualquiera de esos diálogos sin ejecutar nada.
 
+mod editing;
+mod state;
+mod text;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -28,26 +32,13 @@ use crate::fs::search::{self, Query, RecursiveSearch};
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::{self, Preview};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Flow {
-    Continue,
-    Quit,
-}
+use editing::{borrar_atras, insertar, mover_derecha, mover_izquierda};
+use text::{conteo, cursor_antes_de_la_extension, motivo_de, nombre_de};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Severity {
-    Info,
-    Warn,
-    Danger,
-}
-
-#[derive(Debug, Clone)]
-pub enum PendingAction {
-    Rename(PathBuf),
-    Paste { items: Vec<PathBuf>, dest: PathBuf },
-    Trash(Vec<PathBuf>),
-    DeletePermanent(Vec<PathBuf>),
-}
+// Los tipos de estado viven en `state`, pero se ven desde fuera como si
+// siguieran aquí: `ui` y los tests de integración importan `crate::app::Modal`
+// y compañía, y esa es la ruta que tiene que seguir valiendo.
+pub use state::{Cut, Flow, Modal, Mode, PendingAction, SearchResults, Severity, Toast};
 
 /// El trabajo que un hilo aparte va a ejecutar sobre un lote de rutas. Es lo
 /// que queda de una `PendingAction` **ya confirmada**: construir uno solo es
@@ -66,76 +57,6 @@ enum Respuesta {
     Cerrar,
     Confirmar,
     Salir,
-}
-
-#[derive(Debug, Clone)]
-pub enum Modal {
-    Confirm {
-        title: String,
-        body: Vec<String>,
-        action: PendingAction,
-        severity: Severity,
-    },
-    Input {
-        title: String,
-        buffer: String,
-        cursor: usize,
-        action: PendingAction,
-    },
-    TypeToConfirm {
-        title: String,
-        /// Igual que en `Confirm`: una línea por elemento con su nombre y su
-        /// peso. Sin esto el diálogo más destructivo de la aplicación pedía
-        /// consentimiento a ciegas cuando eran varios: el título solo decía
-        /// cuántos, nunca cuáles.
-        body: Vec<String>,
-        expected: String,
-        buffer: String,
-        action: PendingAction,
-    },
-    Progress {
-        label: String,
-        done: u64,
-        total: u64,
-    },
-    Report {
-        title: String,
-        lines: Vec<String>,
-        scroll: u16,
-    },
-    Help,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SearchResults {
-    pub paths: Vec<PathBuf>,
-    pub ranked: Vec<PathBuf>,
-    pub done: bool,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone)]
-pub enum Mode {
-    Normal,
-    Search {
-        query: Query,
-        results: SearchResults,
-        cursor: usize,
-    },
-    Modal(Modal),
-}
-
-#[derive(Debug, Clone)]
-pub struct Toast {
-    pub text: String,
-    pub severity: Severity,
-    pub frames: u16,
-}
-
-#[derive(Debug, Clone)]
-pub struct Cut {
-    pub items: Vec<PathBuf>,
-    pub origin: PathBuf,
 }
 
 pub struct App {
@@ -1298,97 +1219,6 @@ impl App {
     /// que llegue una petición más reciente.
     fn update_preview(&mut self) {
         self.preview_pending_since = Some(Instant::now());
-    }
-}
-
-/// Por qué no se pudo leer un directorio, en castellano: el texto que trae
-/// `io::Error` lo escribe el sistema operativo y viene en inglés.
-fn motivo_de(err: &std::io::Error) -> String {
-    match err.kind() {
-        std::io::ErrorKind::PermissionDenied => "permiso denegado",
-        std::io::ErrorKind::NotFound => "ya no existe",
-        std::io::ErrorKind::NotADirectory => "no es una carpeta",
-        _ => "no se pudo leer",
-    }
-    .to_string()
-}
-
-/// El nombre de archivo, o la ruta entera si no lo tiene (la raíz).
-fn nombre_de(path: &Path) -> String {
-    match path.file_name() {
-        Some(n) => n.to_string_lossy().to_string(),
-        None => path.to_string_lossy().to_string(),
-    }
-}
-
-/// Dónde arranca el cursor al renombrar: justo antes de la extensión, porque
-/// renombrar casi siempre es cambiar el nombre y no el sufijo. Un punto en la
-/// posición 0 no cuenta —«.gitignore» es un oculto, no una extensión sin
-/// nombre—, así que ahí el cursor va al final.
-fn cursor_antes_de_la_extension(nombre: &str) -> usize {
-    match nombre.rfind('.') {
-        Some(i) if i > 0 => i,
-        _ => nombre.len(),
-    }
-}
-
-/// «1 movido» / «3 movidos». El participio llega en plural y aquí se pasa a
-/// singular quitándole la ese a su primera palabra, que es la que concuerda
-/// («enviados a la Papelera» → «enviado a la Papelera»).
-fn conteo(n: usize, plural: &str) -> String {
-    if n != 1 {
-        return format!("{n} {plural}");
-    }
-    let (primera, resto) = match plural.split_once(' ') {
-        Some((p, r)) => (p, format!(" {r}")),
-        None => (plural, String::new()),
-    };
-    format!("1 {}{resto}", primera.strip_suffix('s').unwrap_or(primera))
-}
-
-// `cursor` es un índice de BYTES dentro del buffer, y el modal parte el texto
-// por ahí para dibujarlo: si cayera en medio de un carácter multibyte,
-// `split_at` entraría en pánico y se llevaría por delante la terminal. Estas
-// tres funciones son las únicas que lo mueven, y siempre por caracteres
-// enteros.
-
-fn insertar(buffer: &mut String, cursor: &mut usize, c: char) {
-    let i = (*cursor).min(buffer.len());
-    if !buffer.is_char_boundary(i) {
-        return;
-    }
-    buffer.insert(i, c);
-    *cursor = i + c.len_utf8();
-}
-
-fn borrar_atras(buffer: &mut String, cursor: &mut usize) {
-    let i = (*cursor).min(buffer.len());
-    if !buffer.is_char_boundary(i) {
-        return;
-    }
-    let Some(anterior) = buffer[..i].chars().next_back() else { return };
-    let inicio = i - anterior.len_utf8();
-    buffer.remove(inicio);
-    *cursor = inicio;
-}
-
-fn mover_izquierda(buffer: &str, cursor: &mut usize) {
-    let i = (*cursor).min(buffer.len());
-    if !buffer.is_char_boundary(i) {
-        return;
-    }
-    if let Some(c) = buffer[..i].chars().next_back() {
-        *cursor = i - c.len_utf8();
-    }
-}
-
-fn mover_derecha(buffer: &str, cursor: &mut usize) {
-    let i = (*cursor).min(buffer.len());
-    if !buffer.is_char_boundary(i) {
-        return;
-    }
-    if let Some(c) = buffer[i..].chars().next() {
-        *cursor = i + c.len_utf8();
     }
 }
 
