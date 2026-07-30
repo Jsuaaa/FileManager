@@ -20,6 +20,13 @@ impl Drop for TerminalGuard {
 }
 
 fn main() -> Result<()> {
+    // `--help` / `-h` termina aquí, antes de tocar la terminal: ni guard ni
+    // hook de panic hacen falta para imprimir dos líneas y salir con 0.
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!("{}", help_text());
+        return Ok(());
+    }
+
     let icons = std::env::args().any(|a| a == "--icons");
     // `skip(1)` deja fuera el nombre del propio binario, que si no sería
     // siempre el primer argumento «que no empieza por --».
@@ -63,5 +70,36 @@ fn run(mut terminal: DefaultTerminal, start: PathBuf, icons: bool) -> Result<()>
         if matches!(flow, Flow::Quit) {
             return Ok(());
         }
+    }
+}
+
+/// El texto de `--help` / `-h`, aparte de `main` para poder comprobarlo sin
+/// tener que capturar stdout.
+fn help_text() -> &'static str {
+    "\
+fm — gestor de archivos para terminal
+
+USO:
+    fm [OPCIONES] [DIRECTORIO]
+
+OPCIONES:
+    --icons     usa iconos de Nerd Font en vez de glifos unicode
+    -h, --help  muestra esta ayuda
+
+Dentro de la aplicación, «?» abre la lista completa de atajos."
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_ayuda_documenta_el_uso_y_las_dos_opciones() {
+        let t = help_text();
+        assert!(t.starts_with("fm — gestor de archivos para terminal"));
+        assert!(t.contains("USO:"));
+        assert!(t.contains("fm [OPCIONES] [DIRECTORIO]"));
+        assert!(t.contains("--icons"));
+        assert!(t.contains("-h, --help"));
     }
 }

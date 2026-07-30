@@ -61,6 +61,7 @@ fn el_modal_de_entrada_muestra_el_cursor_dentro_del_texto() {
 fn el_borrado_permanente_pide_escribir_el_nombre() {
     let modal = Modal::TypeToConfirm {
         title: "Borrado PERMANENTE".into(),
+        body: vec!["target/  (1.1 GB)".into()],
         expected: "target".into(),
         buffer: "tar".into(),
         action: PendingAction::DeletePermanent(vec![]),
@@ -71,6 +72,55 @@ fn el_borrado_permanente_pide_escribir_el_nombre() {
     let out = texto(&t);
     assert!(out.contains("PERMANENTE"));
     assert!(out.contains("target"), "dice qué hay que escribir: {out}");
+}
+
+/// El hueco de seguridad que cierra la tarea 15: con varios elementos
+/// marcados, el borrado permanente mostraba un recuento pero nunca los
+/// nombres de lo que iba a destruir. Ahora el diálogo tiene que enseñar cada
+/// nombre, igual que ya hacía el de la Papelera.
+#[test]
+fn el_borrado_permanente_de_varios_nombra_cada_elemento_en_pantalla() {
+    let modal = Modal::TypeToConfirm {
+        title: "Borrado PERMANENTE de 3 elementos".into(),
+        body: vec![
+            "foto-vacaciones.jpg  (2.3 MB)".into(),
+            "informe-final.pdf  (480 KB)".into(),
+            "proyecto-viejo/  (1.1 GB)".into(),
+        ],
+        expected: "borrar".into(),
+        buffer: String::new(),
+        action: PendingAction::DeletePermanent(vec![]),
+    };
+    let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
+
+    let out = texto(&t);
+    assert!(out.contains("foto-vacaciones.jpg"), "nombra el primero: {out}");
+    assert!(out.contains("2.3 MB"), "y su peso: {out}");
+    assert!(out.contains("informe-final.pdf"), "nombra el segundo: {out}");
+    assert!(out.contains("proyecto-viejo/"), "nombra el tercero: {out}");
+    assert!(out.contains("1.1 GB"), "y el peso del tercero: {out}");
+}
+
+/// Cuando son demasiados para caber, la lista se corta pero lo dice: nunca
+/// en silencio. `App::describir` ya produce esta línea final; aquí se
+/// comprueba que también llega a la pantalla.
+#[test]
+fn el_borrado_permanente_de_muchos_avisa_cuantos_quedan_fuera_de_la_lista() {
+    let mut body: Vec<String> = (0..12).map(|i| format!("archivo-{i:02}.txt  (1 B)")).collect();
+    body.push("… y 8 más".into());
+    let modal = Modal::TypeToConfirm {
+        title: "Borrado PERMANENTE de 20 elementos".into(),
+        body,
+        expected: "borrar".into(),
+        buffer: String::new(),
+        action: PendingAction::DeletePermanent(vec![]),
+    };
+    let mut t = Terminal::new(TestBackend::new(70, 30)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
+
+    let out = texto(&t);
+    assert!(out.contains("… y 8 más"), "dice cuántos quedan fuera, no los silencia: {out}");
 }
 
 // La altura del modal se calcula sobre filas ya envueltas (lo que `Wrap` va

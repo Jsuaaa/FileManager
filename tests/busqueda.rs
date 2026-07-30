@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
@@ -20,6 +21,7 @@ use tempfile::TempDir;
 use fm::app::{App, Mode, SearchResults};
 use fm::event::AppEvent;
 use fm::fs::search::Query;
+use fm::ui::preview::Preview;
 
 fn tecla(c: char) -> AppEvent {
     AppEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
@@ -303,6 +305,60 @@ fn las_flechas_eligen_entre_los_resultados_recursivos() {
         segundo,
         "y el cursor queda sobre él"
     );
+}
+
+/// Limitación conocida cerrada en la tarea 15: la vista previa vivía de
+/// `App::selected()`, que lee `filtered`/`cursor` —el listado normal—, y una
+/// búsqueda recursiva mantiene su propio cursor aparte sobre `results.ranked`.
+/// El resultado era una vista previa congelada en lo que hubiera antes de
+/// abrir el buscador, que ni aparecía al llegar el primer resultado ni se
+/// movía con las flechas.
+#[test]
+fn la_vista_previa_sigue_a_la_seleccion_en_resultados_recursivos() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("target-a.txt"), b"contenido-A-unico").unwrap();
+    fs::create_dir_all(d.path().join("sub")).unwrap();
+    fs::write(d.path().join("sub/target-b.txt"), b"contenido-B-unico").unwrap();
+
+    let (tx, rx) = unbounded();
+    let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+    app.open_files = false;
+
+    app.on_event(especial(KeyCode::Char('/')));
+    for c in "*target".chars() {
+        app.on_event(tecla(c));
+    }
+    drenar_hasta_el_final(&mut app, &rx);
+    let ranked = resultados(&app);
+    assert_eq!(ranked.len(), 2, "los dos target-*.txt deberían coincidir: {ranked:?}");
+    let contenido = |p: &PathBuf| fs::read_to_string(p).unwrap();
+
+    // Sin tocar más teclas: en cuanto se asienta el debounce, la vista previa
+    // ya tiene que mostrar el primer resultado, no quedarse congelada en lo
+    // que hubiera antes de abrir el buscador.
+    thread::sleep(Duration::from_millis(200));
+    app.on_event(AppEvent::Tick);
+    match &app.preview {
+        Preview::Text(v) => assert!(
+            v.iter().any(|l| l.contains(&contenido(&ranked[0]))),
+            "la vista previa debería mostrar ya el primer resultado ({:?}): {v:?}",
+            ranked[0]
+        ),
+        otro => panic!("se esperaba el texto del primer resultado: {otro:?}"),
+    }
+
+    // Bajar al segundo resultado tiene que cambiar la vista previa con él.
+    app.on_event(especial(KeyCode::Down));
+    thread::sleep(Duration::from_millis(200));
+    app.on_event(AppEvent::Tick);
+    match &app.preview {
+        Preview::Text(v) => assert!(
+            v.iter().any(|l| l.contains(&contenido(&ranked[1]))),
+            "la vista previa debería haber seguido al cursor hasta el segundo resultado ({:?}): {v:?}",
+            ranked[1]
+        ),
+        otro => panic!("se esperaba el texto del segundo resultado: {otro:?}"),
+    }
 }
 
 #[test]

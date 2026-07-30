@@ -95,33 +95,36 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
             ];
             pintar(frame, area, title, Severity::Info, cuerpo, 60);
         }
-        Modal::TypeToConfirm { title, expected, buffer, .. } => {
+        Modal::TypeToConfirm { title, body, expected, buffer, .. } => {
             let coincide = buffer == expected;
-            let cuerpo = vec![
-                Line::from(vec![
-                    Span::raw("Escribe "),
-                    Span::styled(
-                        format!("«{expected}»"),
-                        theme::severity_style(Severity::Danger),
-                    ),
-                    Span::raw(" para confirmar:"),
-                ]),
-                Line::raw(""),
-                Line::from(vec![
-                    Span::raw("> "),
-                    Span::styled(
-                        buffer.clone(),
-                        if coincide {
-                            Style::new().fg(Color::Green)
-                        } else {
-                            Style::new().fg(Color::Reset)
-                        },
-                    ),
-                    Span::styled("█", Style::new().fg(theme::ACCENT)),
-                ]),
-                Line::raw(""),
-                pie("enter confirmar · esc cancelar"),
-            ];
+            // El cuerpo —nombres y pesos de lo que se va a destruir— va antes
+            // que nada más: es lo primero que hay que leer, no una nota al
+            // pie. Sin esto, la acción más destructiva de la aplicación
+            // pedía consentimiento sin decir jamás qué iba a borrar.
+            let mut cuerpo: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
+            if !body.is_empty() {
+                cuerpo.push(Line::raw(""));
+            }
+            cuerpo.push(Line::from(vec![
+                Span::raw("Escribe "),
+                Span::styled(format!("«{expected}»"), theme::severity_style(Severity::Danger)),
+                Span::raw(" para confirmar:"),
+            ]));
+            cuerpo.push(Line::raw(""));
+            cuerpo.push(Line::from(vec![
+                Span::raw("> "),
+                Span::styled(
+                    buffer.clone(),
+                    if coincide {
+                        Style::new().fg(Color::Green)
+                    } else {
+                        Style::new().fg(Color::Reset)
+                    },
+                ),
+                Span::styled("█", Style::new().fg(theme::ACCENT)),
+            ]));
+            cuerpo.push(Line::raw(""));
+            cuerpo.push(pie("enter confirmar · esc cancelar"));
             pintar(frame, area, title, Severity::Danger, cuerpo, 60);
         }
         Modal::Progress { label, done, total } => {

@@ -2,6 +2,8 @@
 //! primeras líneas de un texto, o los metadatos de un binario.
 
 use std::io::Read;
+use std::path::Path;
+use std::time::SystemTime;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -25,7 +27,13 @@ pub enum Preview {
     None,
     Dir(Vec<Entry>),
     Text(Vec<String>),
-    Binary { kind: String },
+    // Los metadatos van con la propia variante en vez de releerse de
+    // `App::selected()` al dibujar: eso es lo único que hacía que la vista
+    // previa de un binario funcionase solo por casualidad cuando lo
+    // enfocado y `selected()` coincidían, y dejaba de ser cierto en cuanto
+    // dejaron de hacerlo (ver `App::focused_path`, resultados de búsqueda
+    // recursiva).
+    Binary { kind: String, len: u64, modified: Option<SystemTime>, mode: u32 },
     Empty,
     Denied,
 }
@@ -61,7 +69,7 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
             "" => "binario".to_string(),
             ext => format!("archivo {}", ext.to_uppercase()),
         };
-        return Preview::Binary { kind };
+        return Preview::Binary { kind, len: entry.len, modified: entry.modified, mode: entry.mode };
     }
 
     let texto = String::from_utf8_lossy(&buf);
@@ -74,10 +82,29 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
     )
 }
 
+/// Como [`compute`], pero a partir de una ruta suelta en vez de una `Entry`
+/// ya leída. Hace falta durante una búsqueda recursiva: lo que resalta el
+/// cursor de resultados es un `PathBuf` de `results.ranked`, no una entrada
+/// del listado normal.
+pub fn compute_path(path: &Path, opts: &ListOptions, max_lines: usize) -> Preview {
+    match Entry::from_path(path) {
+        Ok(entry) => compute(&entry, opts, max_lines),
+        // Pudo borrarse, o dejar de ser legible, entre que se listó y que le
+        // tocó el turno de previsualizarse.
+        Err(_) => Preview::Denied,
+    }
+}
+
 pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
+    // `focused_path`, no `selected()`: durante una búsqueda recursiva lo que
+    // hay que titular es el resultado resaltado, no la fila del listado
+    // normal (que durante la búsqueda ni siquiera se ve).
     let titulo = app
-        .selected()
-        .map(|e| e.name.clone())
+        .focused_path()
+        .map(|p| match p.file_name() {
+            Some(n) => n.to_string_lossy().to_string(),
+            None => p.to_string_lossy().to_string(),
+        })
         .unwrap_or_else(|| "vista previa".to_string());
 
     let disponible = area.width.saturating_sub(4) as usize;
@@ -97,25 +124,13 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             "sin permiso de lectura",
             theme::severity_style(crate::app::Severity::Warn),
         )],
-        Preview::Binary { kind } => {
-            let e = app.selected();
-            vec![
-                Line::styled(kind.clone(), theme::title_style(false)),
-                Line::raw(""),
-                Line::from(vec![
-                    Span::raw("Tamaño   "),
-                    Span::raw(e.map(|e| format::size(e.len)).unwrap_or_default()),
-                ]),
-                Line::from(vec![
-                    Span::raw("Modif.   "),
-                    Span::raw(e.map(|e| format::modified(e.modified)).unwrap_or_default()),
-                ]),
-                Line::from(vec![
-                    Span::raw("Permisos "),
-                    Span::raw(e.map(|e| format::mode(e.mode)).unwrap_or_default()),
-                ]),
-            ]
-        }
+        Preview::Binary { kind, len, modified, mode } => vec![
+            Line::styled(kind.clone(), theme::title_style(false)),
+            Line::raw(""),
+            Line::from(vec![Span::raw("Tamaño   "), Span::raw(format::size(*len))]),
+            Line::from(vec![Span::raw("Modif.   "), Span::raw(format::modified(*modified))]),
+            Line::from(vec![Span::raw("Permisos "), Span::raw(format::mode(*mode))]),
+        ],
         Preview::Text(lineas) => lineas
             .iter()
             .map(|l| Line::raw(format::truncate_right(l, disponible)))
@@ -207,8 +222,37 @@ mod tests {
         fs::write(d.path().join("a.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 0xC3, 0x28]).unwrap();
         let e = Entry::from_path(&d.path().join("a.jpg")).unwrap();
         match compute(&e, &ListOptions::default(), 10) {
-            Preview::Binary { kind } => assert_eq!(kind, "archivo JPG"),
+            Preview::Binary { kind, len, modified, mode: _ } => {
+                assert_eq!(kind, "archivo JPG");
+                // Los metadatos viajan con la propia variante: no hay que
+                // volver a mirar `entry` (ni releer `App::selected()`, que es
+                // lo que hacía `render_preview` antes) para dibujarlos.
+                assert_eq!(len, 6);
+                assert!(modified.is_some());
+            }
             otro => panic!("se esperaba Binary, hay {otro:?}"),
         }
+    }
+
+    #[test]
+    fn compute_path_previsualiza_a_partir_de_una_ruta_suelta() {
+        // Lo que necesita la vista previa durante una búsqueda recursiva: ahí
+        // solo hay un `PathBuf` de `results.ranked`, no una `Entry` ya leída.
+        let d = TempDir::new().unwrap();
+        fs::write(d.path().join("a.txt"), b"contenido").unwrap();
+        match compute_path(&d.path().join("a.txt"), &ListOptions::default(), 10) {
+            Preview::Text(v) => assert_eq!(v, vec!["contenido".to_string()]),
+            otro => panic!("se esperaba Text, hay {otro:?}"),
+        }
+    }
+
+    #[test]
+    fn compute_path_no_entra_en_panico_si_la_ruta_ya_no_existe() {
+        let d = TempDir::new().unwrap();
+        let fantasma = d.path().join("no-existe.txt");
+        assert!(matches!(
+            compute_path(&fantasma, &ListOptions::default(), 10),
+            Preview::Denied
+        ));
     }
 }

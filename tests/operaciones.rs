@@ -444,6 +444,78 @@ fn escape_cancela_el_borrado_permanente() {
     assert!(d.path().join("importante.txt").exists(), "escapar gana al texto correcto");
 }
 
+/// La misma propiedad que ya vigila la Papelera (`la_papelera_ensena_cada_
+/// nombre_con_su_peso...`), pero para el borrado permanente: es la acción
+/// más destructiva de la aplicación, y con varios marcados el diálogo tenía
+/// hasta ahora un hueco de seguridad real —pedía escribir «borrar» sin decir
+/// jamás qué se iba a destruir—. Cuando `D` se dispara sobre varios
+/// marcados, el diálogo tiene que nombrar cada uno con su peso, igual que ya
+/// hace la Papelera.
+#[test]
+fn el_borrado_permanente_de_varios_nombra_cada_elemento_con_su_peso() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"hola!").unwrap();
+    fs::write(d.path().join("b.txt"), b"x").unwrap();
+
+    let (mut app, _rx) = app_en(d.path());
+    app.on_event(tecla(' '));
+    app.on_event(tecla(' '));
+    assert_eq!(app.marks.len(), 2);
+
+    app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT)));
+    match &app.mode {
+        Mode::Modal(Modal::TypeToConfirm { body, .. }) => {
+            assert!(
+                body.iter().any(|l| l.contains("a.txt") && l.contains("5 B")),
+                "nombra el primero y su peso: {body:?}"
+            );
+            assert!(
+                body.iter().any(|l| l.contains("b.txt") && l.contains("1 B")),
+                "nombra el segundo y su peso: {body:?}"
+            );
+        }
+        otro => panic!("debería abrir el borrado permanente con la lista a la vista: {otro:?}"),
+    }
+
+    // Sin ejecutarlo: nada de borrar de verdad solo para comprobar el diálogo.
+    app.on_event(especial(KeyCode::Esc));
+    assert!(d.path().join("a.txt").exists());
+    assert!(d.path().join("b.txt").exists());
+}
+
+/// Con más elementos de los que caben en el diálogo, la lista se corta y lo
+/// dice: nunca en silencio, igual que exige el brief de la tarea 15.
+#[test]
+fn el_borrado_permanente_de_muchos_corta_la_lista_y_avisa_cuantos_faltan() {
+    let d = TempDir::new().unwrap();
+    for i in 0..20 {
+        fs::write(d.path().join(format!("f{i:02}.txt")), b"x").unwrap();
+    }
+
+    let (mut app, _rx) = app_en(d.path());
+    app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)));
+    assert_eq!(app.marks.len(), 20, "los veinte quedan marcados");
+
+    app.on_event(AppEvent::Key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT)));
+    match &app.mode {
+        Mode::Modal(Modal::TypeToConfirm { body, .. }) => {
+            assert!(
+                body.len() < 20,
+                "la lista se corta: {} líneas para 20 elementos",
+                body.len()
+            );
+            assert!(
+                body.last().is_some_and(|l| l.contains("más")),
+                "y dice cuántos quedan fuera: {body:?}"
+            );
+        }
+        otro => panic!("debería abrir el borrado permanente: {otro:?}"),
+    }
+
+    app.on_event(especial(KeyCode::Esc));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 20, "esc no ha tocado nada");
+}
+
 #[test]
 fn borrar_varios_a_la_vez_exige_escribir_la_palabra_borrar() {
     let d = TempDir::new().unwrap();

@@ -107,6 +107,11 @@ pub enum Modal {
     },
     TypeToConfirm {
         title: String,
+        /// Igual que en `Confirm`: una línea por elemento con su nombre y su
+        /// peso. Sin esto el diálogo más destructivo de la aplicación pedía
+        /// consentimiento a ciegas cuando eran varios: el título solo decía
+        /// cuántos, nunca cuáles.
+        body: Vec<String>,
         expected: String,
         buffer: String,
         action: PendingAction,
@@ -256,9 +261,11 @@ impl App {
                 // los lotes rezagados de un recorrido ya cancelado —cancelar
                 // levanta la bandera, pero el hilo aún puede tener un envío en
                 // vuelo— no deben resucitar unos resultados que ya no existen.
+                let mut recursiva = false;
                 if let Mode::Search { query, results, cursor } = &mut self.mode
                     && query.is_recursive()
                 {
+                    recursiva = true;
                     results.paths.extend(paths);
                     results.done |= done;
                     results.truncated = results.paths.len() >= SEARCH_PATH_LIMIT;
@@ -271,6 +278,16 @@ impl App {
                         SEARCH_RANK_LIMIT,
                     );
                     *cursor = (*cursor).min(results.ranked.len().saturating_sub(1));
+                }
+                // Fuera del `if let`: `update_preview` pide `&mut self`
+                // entero, y `query`/`results`/`cursor` de arriba son
+                // préstamos de `self.mode` que tienen que haberse soltado ya.
+                // Un lote puede cambiar qué path cae bajo el cursor de
+                // resultados sin que el usuario haya tocado una tecla, así
+                // que la vista previa tiene que refrescarse también aquí, no
+                // solo cuando se mueve el cursor.
+                if recursiva {
+                    self.update_preview();
                 }
                 Flow::Continue
             }
@@ -342,8 +359,11 @@ impl App {
                 // cumple, así que una ráfaga de teclas no dispara ni un solo
                 // cálculo hasta que el cursor se asienta.
                 if self.preview_pending_since.is_some_and(|since| since.elapsed() >= PREVIEW_DEBOUNCE) {
-                    self.preview = match self.selected() {
-                        Some(e) => preview::compute(e, &self.opts, self.viewport),
+                    // `focused_path` en vez de `selected()`: durante una
+                    // búsqueda recursiva lo resaltado es un resultado de
+                    // `results.ranked`, no la fila del listado normal.
+                    self.preview = match self.focused_path() {
+                        Some(p) => preview::compute_path(&p, &self.opts, self.viewport),
                         None => Preview::None,
                     };
                     self.preview_pending_since = None;
@@ -602,7 +622,10 @@ impl App {
 
     /// `D`: borrado permanente. Es la única operación que no acepta una tecla
     /// como consentimiento: hay que escribir el nombre exacto del elemento, o
-    /// la palabra «borrar» cuando son varios.
+    /// la palabra «borrar» cuando son varios. Es también la más destructiva
+    /// de las cuatro, así que el cuerpo nombra cada elemento con su peso
+    /// exactamente igual que `ask_trash`: un recuento sin nombres no es pedir
+    /// consentimiento de verdad.
     fn ask_delete_permanent(&mut self) {
         let items = self.targets();
         let Some(primero) = items.first() else { return };
@@ -614,8 +637,10 @@ impl App {
                 "borrar".to_string(),
             )
         };
+        let body = self.describir(&items);
         self.mode = Mode::Modal(Modal::TypeToConfirm {
             title,
+            body,
             expected,
             buffer: String::new(),
             action: PendingAction::DeletePermanent(items),
@@ -890,6 +915,8 @@ impl App {
     /// propia columna, que ya está filtrada.
     fn move_search_cursor(&mut self, delta: isize) {
         if !matches!(&self.mode, Mode::Search { query, .. } if query.is_recursive()) {
+            // `move_cursor` pasa por `set_cursor`, que ya pide la vista
+            // previa: en modo local el cursor ES el de la columna normal.
             self.move_cursor(delta);
             return;
         }
@@ -897,6 +924,10 @@ impl App {
             let ultimo = results.ranked.len().saturating_sub(1) as isize;
             *cursor = (*cursor as isize).saturating_add(delta).clamp(0, ultimo) as usize;
         }
+        // El cursor de un resultado recursivo vive aparte del normal, así que
+        // nadie más pide la vista previa por él: sin esto se quedaba
+        // congelada en el primer resultado por mucho que se bajara la lista.
+        self.update_preview();
     }
 
     /// `n` / `N`: la siguiente o anterior coincidencia de la última consulta
@@ -922,6 +953,20 @@ impl App {
 
     pub fn selected(&self) -> Option<&Entry> {
         self.filtered.get(self.cursor).and_then(|i| self.entries.get(*i))
+    }
+
+    /// La ruta que hay que previsualizar. Casi siempre es `selected()`, pero
+    /// una búsqueda recursiva resalta un resultado de `results.ranked` con un
+    /// cursor propio que no toca `filtered`/`cursor`: sin este desvío, la
+    /// vista previa seguiría leyendo el listado normal —congelada en lo que
+    /// hubiera antes de abrir el buscador— mientras se navegan los resultados.
+    pub fn focused_path(&self) -> Option<PathBuf> {
+        if let Mode::Search { query, results, cursor } = &self.mode
+            && query.is_recursive()
+        {
+            return results.ranked.get(*cursor).cloned();
+        }
+        self.selected().map(|e| e.path.clone())
     }
 
     /// Marcados, o el del cursor si no hay marcas.

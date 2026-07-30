@@ -9,7 +9,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::{App, Mode};
+use crate::app::{App, Modal, Mode};
 use crate::fs::format;
 use crate::fs::search::Query;
 use crate::ui::theme;
@@ -27,6 +27,11 @@ pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
 
     let derecha = match &app.mode {
         Mode::Search { .. } => "enter aceptar · esc cancelar",
+        // Mientras el hilo de la operación trabaja, `enter` y `esc` no hacen
+        // nada (`App::on_key_modal` los ignora en `Modal::Progress`): ni se
+        // puede confirmar algo que ya se está ejecutando, ni cancelarlo
+        // todavía, así que la pista no puede prometer ninguna de las dos.
+        Mode::Modal(Modal::Progress { .. }) => "trabajando…",
         Mode::Modal(_) => "enter confirmar · esc cancelar",
         Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
     };
