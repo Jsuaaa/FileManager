@@ -96,8 +96,8 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
 /// puede (o no se debe) mostrar como texto.
 fn preview_binaria(entry: &Entry) -> Preview {
     let kind = match entry.extension().as_str() {
-        "" => "binario".to_string(),
-        ext => format!("archivo {}", ext.to_uppercase()),
+        "" => "binary".to_string(),
+        ext => format!("{} file", ext.to_uppercase()),
     };
     Preview::Binary { kind, len: entry.len, modified: entry.modified, mode: entry.mode }
 }
@@ -125,7 +125,7 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             Some(n) => n.to_string_lossy().to_string(),
             None => p.to_string_lossy().to_string(),
         })
-        .unwrap_or_else(|| "vista previa".to_string());
+        .unwrap_or_else(|| "preview".to_string());
 
     let disponible = area.width.saturating_sub(4) as usize;
     let bloque = Block::bordered()
@@ -139,17 +139,19 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
 
     let cuerpo: Vec<Line> = match &app.preview {
         Preview::None => vec![Line::raw("")],
-        Preview::Empty => vec![Line::styled("(vacío)", theme::border_style(false))],
+        Preview::Empty => vec![Line::styled("(empty)", theme::border_style(false))],
         Preview::Denied => vec![Line::styled(
-            "sin permiso de lectura",
+            "no read permission",
             theme::severity_style(crate::app::Severity::Warn),
         )],
+        // Las tres etiquetas ocupan nueve columnas exactas —relleno incluido—
+        // para que los valores queden alineados en la misma columna.
         Preview::Binary { kind, len, modified, mode } => vec![
             Line::styled(kind.clone(), theme::title_style(false)),
             Line::raw(""),
-            Line::from(vec![Span::raw("Tamaño   "), Span::raw(format::size(*len))]),
-            Line::from(vec![Span::raw("Modif.   "), Span::raw(format::modified(*modified))]),
-            Line::from(vec![Span::raw("Permisos "), Span::raw(format::mode(*mode))]),
+            Line::from(vec![Span::raw("Size     "), Span::raw(format::size(*len))]),
+            Line::from(vec![Span::raw("Modified "), Span::raw(format::modified(*modified))]),
+            Line::from(vec![Span::raw("Perms    "), Span::raw(format::mode(*mode))]),
         ],
         Preview::Text(lineas) => lineas
             .iter()
@@ -248,7 +250,7 @@ mod tests {
         let e = Entry::from_path(&d.path().join("a.jpg")).unwrap();
         match compute(&e, &ListOptions::default(), 10) {
             Preview::Binary { kind, len, modified, mode: _ } => {
-                assert_eq!(kind, "archivo JPG");
+                assert_eq!(kind, "JPG file");
                 // Los metadatos viajan con la propia variante: no hay que
                 // volver a mirar `entry` (ni releer `App::selected()`, que es
                 // lo que hacía `render_preview` antes) para dibujarlos.

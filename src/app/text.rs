@@ -1,17 +1,18 @@
 //! Las piezas de texto que arma `App` y que no necesitan nada de `App` para
 //! armarse: el motivo de un error de listado, el nombre de una ruta, dónde
-//! cae el cursor al renombrar y el recuento con su concordancia.
+//! cae el cursor al renombrar y el recuento de elementos.
 
 use std::path::Path;
 
-/// Por qué no se pudo leer un directorio, en castellano: el texto que trae
-/// `io::Error` lo escribe el sistema operativo y viene en inglés.
+/// Por qué no se pudo leer un directorio, en cuatro motivos nuestros y no en
+/// la frase de `io::Error`: la del sistema operativo es larga, cambia entre
+/// plataformas y no cabe en el marco de la columna central.
 pub(super) fn motivo_de(err: &std::io::Error) -> String {
     match err.kind() {
-        std::io::ErrorKind::PermissionDenied => "permiso denegado",
-        std::io::ErrorKind::NotFound => "ya no existe",
-        std::io::ErrorKind::NotADirectory => "no es una carpeta",
-        _ => "no se pudo leer",
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        std::io::ErrorKind::NotFound => "no longer exists",
+        std::io::ErrorKind::NotADirectory => "not a folder",
+        _ => "could not be read",
     }
     .to_string()
 }
@@ -35,16 +36,17 @@ pub(super) fn cursor_antes_de_la_extension(nombre: &str) -> usize {
     }
 }
 
-/// «1 movido» / «3 movidos». El participio llega en plural y aquí se pasa a
-/// singular quitándole la ese a su primera palabra, que es la que concuerda
-/// («enviados a la Papelera» → «enviado a la Papelera»).
-pub(super) fn conteo(n: usize, plural: &str) -> String {
-    if n != 1 {
-        return format!("{n} {plural}");
-    }
-    let (primera, resto) = match plural.split_once(' ') {
-        Some((p, r)) => (p, format!(" {r}")),
-        None => (plural, String::new()),
-    };
-    format!("1 {}{resto}", primera.strip_suffix('s').unwrap_or(primera))
+/// «1 item» / «5 items»: lo único que sigue pluralizando en los textos que
+/// arma `App`.
+///
+/// Sustituye a la antigua `conteo(n, plural)`, que recibía el participio en
+/// plural y le quitaba la ese a su primera palabra para volverlo singular
+/// («3 movidos» → «1 movido», «3 enviados a la Papelera» → «1 enviado a la
+/// Papelera»). Esa concordancia era una exigencia del castellano y ha
+/// desaparecido con él: en inglés el participio de los resúmenes es
+/// invariable —«moved», «deleted», «moved to Trash», «failed»—, así que el
+/// resumen se arma con un `format!("{n} {label}")` a secas y aquí solo queda
+/// el sustantivo, que sí pluraliza.
+pub(super) fn items(n: usize) -> String {
+    if n == 1 { "1 item".to_string() } else { format!("{n} items") }
 }

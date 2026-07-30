@@ -57,8 +57,8 @@ fn una_carpeta_ilegible_dibuja_el_motivo_en_la_columna_central() {
     let out = lineas(&t).join("\n");
     fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
 
-    assert!(out.contains("No se puede leer"), "el panel dice que no se pudo leer:\n{out}");
-    assert!(out.contains("permiso denegado"), "y por qué:\n{out}");
+    assert!(out.contains("Cannot read"), "el panel dice que no se pudo leer:\n{out}");
+    assert!(out.contains("permission denied"), "y por qué:\n{out}");
 }
 
 /// Y el panel no puede desbordar la columna a ningún ancho, igual que el

@@ -236,7 +236,7 @@ fn un_cwd_que_desaparece_sube_al_primer_ancestro_que_exista() {
     assert_eq!(app.cwd, d.path().join("uno"), "sube al primer ancestro que sigue existiendo");
     assert!(app.listing_error.is_none(), "y lo que se lee allí se lee bien");
     let aviso = app.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
-    assert!(aviso.contains("ya no existe"), "y el ascenso se explica: «{aviso}»");
+    assert!(aviso.contains("no longer exists"), "y el ascenso se explica: «{aviso}»");
 }
 
 /// La otra mitad de §11: «Directorios ilegibles durante la navegación
@@ -277,7 +277,7 @@ fn una_carpeta_ilegible_dice_por_que_no_se_ve_nada() {
     assert_eq!(entradas, 0, "y no hay nada que listar");
     assert_eq!(
         motivo.as_deref(),
-        Some("permiso denegado"),
+        Some("permission denied"),
         "una carpeta ilegible no puede parecer una carpeta vacía"
     );
 }

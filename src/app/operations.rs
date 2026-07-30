@@ -16,7 +16,10 @@ use crate::fs::ops;
 
 use super::App;
 use super::state::{Cut, Modal, Mode, PendingAction, Severity};
-use super::text::{conteo, cursor_antes_de_la_extension, nombre_de};
+// `text` entra también sin desglosar porque `items` se llama igual que varias
+// variables locales de este archivo, y una función y un valor comparten
+// espacio de nombres: `text::items(n)` es lo que evita la colisión.
+use super::text::{self, cursor_antes_de_la_extension, nombre_de};
 
 /// El trabajo que un hilo aparte va a ejecutar sobre un lote de rutas. Es lo
 /// que queda de una `PendingAction` **ya confirmada**: construir uno solo es
@@ -36,7 +39,7 @@ impl App {
         let Some(e) = self.selected() else { return };
         let (path, nombre) = (e.path.clone(), e.name.clone());
         self.mode = Mode::Modal(Modal::Input {
-            title: format!("Renombrar «{nombre}»"),
+            title: format!("Rename \"{nombre}\""),
             cursor: cursor_antes_de_la_extension(&nombre),
             buffer: nombre,
             action: PendingAction::Rename(path),
@@ -48,35 +51,38 @@ impl App {
     pub(super) fn cut(&mut self) {
         let items = self.targets();
         if items.is_empty() {
-            self.toast("No hay nada que cortar", Severity::Warn);
+            self.toast("Nothing to cut", Severity::Warn);
             return;
         }
         let n = items.len();
         self.clipboard = Some(Cut { items, origin: self.cwd.clone() });
         self.marks.clear();
-        self.toast(format!("{} · p para pegar aquí", conteo(n, "cortados")), Severity::Info);
+        // «cut» es invariable, así que solo la cifra cambia con el número.
+        self.toast(format!("{n} cut · p to paste here"), Severity::Info);
     }
 
     /// `p`: confirmación del pegado, con origen, destino y cuántos son.
     pub(super) fn ask_paste(&mut self) {
         let Some(cut) = self.clipboard.clone() else {
-            self.toast("No hay nada cortado", Severity::Warn);
+            self.toast("Nothing has been cut", Severity::Warn);
             return;
         };
         if cut.origin == self.cwd {
             // `ops::move_one` trataría esto como un éxito que no mueve nada, y
-            // el resumen diría «3 movidos» sin haber movido ninguno.
-            self.toast("El origen y el destino son la misma carpeta", Severity::Warn);
+            // el resumen diría «3 moved» sin haber movido ninguno.
+            self.toast("Source and destination are the same folder", Severity::Warn);
             return;
         }
+        // Las dos etiquetas van rellenas hasta la misma columna para que el
+        // origen y el destino queden alineados uno debajo del otro.
         let body = vec![
-            format!("Desde  {}", format::tilde(&cut.origin)),
-            format!("Hasta  {}", format::tilde(&self.cwd)),
+            format!("From  {}", format::tilde(&cut.origin)),
+            format!("To    {}", format::tilde(&self.cwd)),
             String::new(),
-            conteo(cut.items.len(), "elementos"),
+            text::items(cut.items.len()),
         ];
         self.mode = Mode::Modal(Modal::Confirm {
-            title: "Mover aquí".to_string(),
+            title: "Move here".to_string(),
             body,
             action: PendingAction::Paste { items: cut.items, dest: self.cwd.clone() },
             severity: Severity::Warn,
@@ -90,7 +96,7 @@ impl App {
             return;
         }
         self.mode = Mode::Modal(Modal::Confirm {
-            title: "Mover a la Papelera".to_string(),
+            title: "Move to Trash".to_string(),
             body: self.describir(&items),
             action: PendingAction::Trash(items),
             severity: Severity::Warn,
@@ -99,7 +105,7 @@ impl App {
 
     /// `D`: borrado permanente. Es la única operación que no acepta una tecla
     /// como consentimiento: hay que escribir el nombre exacto del elemento, o
-    /// la palabra «borrar» cuando son varios. Es también la más destructiva
+    /// la palabra «delete» cuando son varios. Es también la más destructiva
     /// de las cuatro, así que el cuerpo nombra cada elemento con su peso
     /// exactamente igual que `ask_trash`: un recuento sin nombres no es pedir
     /// consentimiento de verdad.
@@ -107,11 +113,11 @@ impl App {
         let items = self.targets();
         let Some(primero) = items.first() else { return };
         let (title, expected) = if items.len() == 1 {
-            ("Borrado PERMANENTE".to_string(), nombre_de(primero))
+            ("PERMANENT deletion".to_string(), nombre_de(primero))
         } else {
             (
-                format!("Borrado PERMANENTE de {}", conteo(items.len(), "elementos")),
-                "borrar".to_string(),
+                format!("PERMANENT deletion of {}", text::items(items.len())),
+                "delete".to_string(),
             )
         };
         let body = self.describir(&items);
@@ -152,8 +158,8 @@ impl App {
                 self.spawn_op(
                     Job::Move { dest },
                     items,
-                    format!("Moviendo {}…", conteo(n, "elementos")),
-                    "movidos",
+                    format!("Moving {}…", text::items(n)),
+                    "moved",
                 );
             }
             (PendingAction::Trash(items), _) => {
@@ -161,8 +167,8 @@ impl App {
                 self.spawn_op(
                     Job::Trash,
                     items,
-                    format!("Enviando {} a la Papelera…", conteo(n, "elementos")),
-                    "enviados a la Papelera",
+                    format!("Moving {} to Trash…", text::items(n)),
+                    "moved to Trash",
                 );
             }
             (PendingAction::DeletePermanent(items), _) => {
@@ -170,8 +176,8 @@ impl App {
                 self.spawn_op(
                     Job::Delete,
                     items,
-                    format!("Borrando {}…", conteo(n, "elementos")),
-                    "borrados",
+                    format!("Deleting {}…", text::items(n)),
+                    "deleted",
                 );
             }
         }
@@ -188,9 +194,9 @@ impl App {
                     self.update_preview();
                     self.request_visible_sizes();
                 }
-                self.toast(format!("Renombrado a «{}»", nombre_de(&destino)), Severity::Info);
+                self.toast(format!("Renamed to \"{}\"", nombre_de(&destino)), Severity::Info);
             }
-            Err(err) => self.toast(format!("No se pudo renombrar: {err}"), Severity::Danger),
+            Err(err) => self.toast(format!("Could not rename: {err}"), Severity::Danger),
         }
     }
 
@@ -241,7 +247,7 @@ impl App {
             })
             .collect();
         if paths.len() > DIALOG_LIST_MAX {
-            lineas.push(format!("… y {} más", paths.len() - DIALOG_LIST_MAX));
+            lineas.push(format!("… and {} more", paths.len() - DIALOG_LIST_MAX));
         }
         lineas
     }
@@ -251,7 +257,7 @@ impl App {
     }
 
     /// El peso que se enseña junto al nombre en un diálogo. El de una carpeta
-    /// puede no estar calculado todavía; más vale decir «carpeta» que enseñar
+    /// puede no estar calculado todavía; más vale decir «folder» que enseñar
     /// el punto con el que la lista dibuja un peso pendiente.
     fn peso_de(&self, path: &Path) -> String {
         match self.entries.iter().find(|e| e.path == path) {
@@ -260,7 +266,7 @@ impl App {
                 .sizes
                 .get(path)
                 .bytes()
-                .map_or_else(|| "carpeta".to_string(), format::size),
+                .map_or_else(|| "folder".to_string(), format::size),
             None => "?".to_string(),
         }
     }

@@ -81,8 +81,10 @@ fn cabecera_busqueda(results: &SearchResults, frame: usize) -> String {
     // `rank_paths` recorta a `SEARCH_RANK_LIMIT`: al llegar al tope, el
     // conteo lleva un `+` porque hay más coincidencias sin mostrar.
     let mas = if n >= SEARCH_RANK_LIMIT { "+" } else { "" };
-    let plural = if n == 1 { "resultado" } else { "resultados" };
-    let limite = if results.truncated { " · límite alcanzado" } else { "" };
+    // "result" es de los pocos sustantivos que aquí siguen pluralizando: los
+    // participios ingleses de la barra de estado ("marked", "cut") no.
+    let plural = if n == 1 { "result" } else { "results" };
+    let limite = if results.truncated { " · limit reached" } else { "" };
     format!("{spinner}{n}{mas} {plural}{limite}")
 }
 
@@ -124,12 +126,12 @@ fn render_current(frame: &mut Frame, area: Rect, app: &mut App) {
         let texto = vec![
             Line::raw(""),
             Line::styled(
-                format!("No se puede leer «{nombre}»"),
+                format!("Cannot read \"{nombre}\""),
                 theme::severity_style(Severity::Warn),
             ),
             Line::raw(motivo.clone()),
             Line::raw(""),
-            Line::styled("h · volver a la carpeta anterior", Style::new().fg(Color::DarkGray)),
+            Line::styled("h · back to the previous folder", Style::new().fg(Color::DarkGray)),
         ];
         let aviso = Paragraph::new(texto)
             .block(marco(format::tilde(&app.cwd), true, area.width))

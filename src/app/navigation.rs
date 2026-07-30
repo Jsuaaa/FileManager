@@ -70,7 +70,7 @@ impl App {
         } else if self.open_files
             && let Err(err) = open::that(&path)
         {
-            self.toast(format!("No se pudo abrir «{nombre}»: {err}"), Severity::Warn);
+            self.toast(format!("Could not open \"{nombre}\": {err}"), Severity::Warn);
         }
     }
 
@@ -123,7 +123,10 @@ impl App {
                 self.last_query = None;
                 self.cwd = p;
                 self.toast(
-                    format!("«{desaparecido}» ya no existe · se sube a {}", format::tilde(&self.cwd)),
+                    format!(
+                        "\"{desaparecido}\" no longer exists · moving up to {}",
+                        format::tilde(&self.cwd)
+                    ),
                     Severity::Warn,
                 );
                 return;

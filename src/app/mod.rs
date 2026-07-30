@@ -31,7 +31,7 @@ use crate::fs::search::RecursiveSearch;
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::{self, Preview};
 
-use text::{conteo, nombre_de};
+use text::nombre_de;
 
 // Los tipos de estado viven en `state`, pero se ven desde fuera como si
 // siguieran aquí: `ui` y los tests de integración importan `crate::app::Modal`
@@ -233,13 +233,13 @@ impl App {
                 self.reload();
 
                 let hechos = outcomes.len() - fallos.len();
-                let mut resumen = conteo(hechos, &label);
+                // El participio de `label` («moved», «deleted», «moved to
+                // Trash») no concuerda en número, así que el resumen es la
+                // cifra y la etiqueta sin más; lo mismo vale para «failed»,
+                // que antes elegía entre «falló» y «fallaron».
+                let mut resumen = format!("{hechos} {label}");
                 if !fallos.is_empty() {
-                    let n = fallos.len();
-                    resumen.push_str(&format!(
-                        ", {n} {}",
-                        if n == 1 { "falló" } else { "fallaron" }
-                    ));
+                    resumen.push_str(&format!(", {} failed", fallos.len()));
                 }
                 let severidad = if fallos.is_empty() { Severity::Info } else { Severity::Warn };
                 self.toast(resumen, severidad);
@@ -250,7 +250,7 @@ impl App {
                     Mode::Normal
                 } else {
                     Mode::Modal(Modal::Report {
-                        title: "No se pudo completar".to_string(),
+                        title: "Could not complete".to_string(),
                         lines: fallos,
                         scroll: 0,
                     })
