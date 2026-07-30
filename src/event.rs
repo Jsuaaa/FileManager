@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 
+use crate::config::TICK;
 use crate::fs::ops::OpOutcome;
 use crate::fs::sizer::SizeState;
 
@@ -62,7 +62,7 @@ impl Events {
         let ticks = tx.clone();
         thread::spawn(move || {
             while ticks.send(AppEvent::Tick).is_ok() {
-                thread::sleep(Duration::from_millis(120));
+                thread::sleep(TICK);
             }
         });
 

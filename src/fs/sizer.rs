@@ -1,10 +1,10 @@
 //! Cálculo del peso recursivo de las carpetas en segundo plano.
 //!
 //! El paralelismo es entre trabajos, no dentro de uno: un grupo pequeño de
-//! hilos (cuatro en `App::new`) calcula carpetas distintas a la vez, y cada
-//! hilo recorre la suya secuencialmente con [`dir_size`]. Así `dir_size` es
-//! una función pura y testeable, y no se satura el disco externo con E/S
-//! aleatoria.
+//! hilos (cuatro, `config::SIZE_WORKERS`) calcula carpetas distintas a la
+//! vez, y cada hilo recorre la suya secuencialmente con [`dir_size`]. Así
+//! `dir_size` es una función pura y testeable, y no se satura el disco
+//! externo con E/S aleatoria.
 //!
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

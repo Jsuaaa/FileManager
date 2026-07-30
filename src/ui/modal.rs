@@ -15,6 +15,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Wrap};
 
 use crate::app::{Modal, Severity};
+use crate::config::{
+    MODAL_WIDTH_CONFIRM, MODAL_WIDTH_HELP, MODAL_WIDTH_PROGRESS, MODAL_WIDTH_REPORT,
+    PROGRESS_BAR_CELLS,
+};
 use crate::ui::theme;
 
 /// Centra un rectángulo de `w`×`h` dentro de `area`, repartiendo el margen
@@ -80,7 +84,7 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
             let mut cuerpo: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
             cuerpo.push(Line::raw(""));
             cuerpo.push(pie("enter confirmar · esc cancelar"));
-            pintar(frame, area, title, *severity, cuerpo, 60);
+            pintar(frame, area, title, *severity, cuerpo, MODAL_WIDTH_CONFIRM);
         }
         Modal::Input { title, buffer, cursor, .. } => {
             let (izq, der) = buffer.split_at((*cursor).min(buffer.len()));
@@ -93,7 +97,7 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                 Line::raw(""),
                 pie("enter confirmar · esc cancelar"),
             ];
-            pintar(frame, area, title, Severity::Info, cuerpo, 60);
+            pintar(frame, area, title, Severity::Info, cuerpo, MODAL_WIDTH_CONFIRM);
         }
         Modal::TypeToConfirm { title, body, expected, buffer, .. } => {
             let coincide = buffer == expected;
@@ -125,26 +129,29 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
             ]));
             cuerpo.push(Line::raw(""));
             cuerpo.push(pie("enter confirmar · esc cancelar"));
-            pintar(frame, area, title, Severity::Danger, cuerpo, 60);
+            pintar(frame, area, title, Severity::Danger, cuerpo, MODAL_WIDTH_CONFIRM);
         }
         Modal::Progress { label, done, total } => {
             // `total` se mide con `tree_bytes` antes de que la copia
             // arranque; si un archivo crece mientras tanto, `done` puede
             // terminar superando a `total`. Sin el tope a 100, `pct` se va
-            // por encima de 100 y "░".repeat(40 - llenas) hace panic por
-            // desbordamiento en cuanto la sobra pasa de un ~3 %.
+            // por encima de 100 y "░".repeat(PROGRESS_BAR_CELLS - llenas) hace
+            // panic por desbordamiento en cuanto la sobra pasa de un ~3 %.
             let pct = if *total == 0 { 0 } else { (done * 100 / total).min(100) };
-            let llenas = (pct as usize * 40) / 100;
+            let llenas = (pct as usize * PROGRESS_BAR_CELLS) / 100;
             let cuerpo = vec![
                 Line::raw(label.clone()),
                 Line::raw(""),
                 Line::from(vec![
                     Span::styled("█".repeat(llenas), Style::new().fg(theme::ACCENT)),
-                    Span::styled("░".repeat(40 - llenas), Style::new().fg(Color::DarkGray)),
+                    Span::styled(
+                        "░".repeat(PROGRESS_BAR_CELLS - llenas),
+                        Style::new().fg(Color::DarkGray),
+                    ),
                     Span::raw(format!(" {pct}%")),
                 ]),
             ];
-            pintar(frame, area, "Trabajando", Severity::Info, cuerpo, 50);
+            pintar(frame, area, "Trabajando", Severity::Info, cuerpo, MODAL_WIDTH_PROGRESS);
         }
         Modal::Report { title, lines, scroll } => {
             let cuerpo: Vec<Line> = lines
@@ -153,11 +160,11 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                 .map(|l| Line::raw(l.clone()))
                 .chain(std::iter::once(pie("j/k desplazar · esc cerrar")))
                 .collect();
-            pintar(frame, area, title, Severity::Warn, cuerpo, 70);
+            pintar(frame, area, title, Severity::Warn, cuerpo, MODAL_WIDTH_REPORT);
         }
         Modal::Help => {
             let cuerpo: Vec<Line> = AYUDA.lines().map(|l| Line::raw(l.to_string())).collect();
-            pintar(frame, area, "Atajos", Severity::Info, cuerpo, 66);
+            pintar(frame, area, "Atajos", Severity::Info, cuerpo, MODAL_WIDTH_HELP);
         }
     }
 }

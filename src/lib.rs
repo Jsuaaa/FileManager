@@ -5,6 +5,7 @@
 //! tests de integración de `tests/` puedan construir un `App` de verdad,
 //! cosa que un crate solo-binario no permite.
 pub mod app;
+pub mod config;
 pub mod event;
 pub mod fs;
 pub mod ui;

@@ -8,7 +8,8 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, List, ListItem, Padding, Paragraph, Wrap};
 
-use crate::app::{App, Mode, SEARCH_RANK_LIMIT, SearchResults, Severity};
+use crate::app::{App, Mode, SearchResults, Severity};
+use crate::config::{PANE_CURRENT_PCT, PANE_PARENT_PCT, PANE_PREVIEW_PCT, SEARCH_RANK_LIMIT};
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::ui::preview;
@@ -16,9 +17,9 @@ use crate::ui::theme;
 
 pub fn render_panes(frame: &mut Frame, area: Rect, app: &mut App) {
     let [izq, centro, der] = Layout::horizontal([
-        Constraint::Percentage(20),
-        Constraint::Percentage(45),
-        Constraint::Percentage(35),
+        Constraint::Percentage(PANE_PARENT_PCT),
+        Constraint::Percentage(PANE_CURRENT_PCT),
+        Constraint::Percentage(PANE_PREVIEW_PCT),
     ])
     .areas(area);
 

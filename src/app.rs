@@ -15,57 +15,18 @@ use crossbeam_channel::Sender;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
+use crate::config::{
+    DIALOG_LIST_MAX, PREVIEW_DEBOUNCE, PROGRESS_THROTTLE, RANK_DUTY, RANK_THROTTLE,
+    SEARCH_PATH_LIMIT, SEARCH_RANK_LIMIT, SIZE_MARGIN, SIZE_WORKERS, TOAST_FRAMES,
+};
 use crate::event::AppEvent;
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::fs::listing::{self, ListOptions, SortKey};
 use crate::fs::ops;
-use crate::fs::search::{self, Query, RecursiveSearch, SEARCH_PATH_LIMIT};
+use crate::fs::search::{self, Query, RecursiveSearch};
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::{self, Preview};
-
-/// Un toast dura unos cuatro segundos, y el tick va a 120 ms.
-const TOAST_FRAMES: u16 = 33;
-
-/// Filas de más allá del viewport cuyo peso se pide por adelantado, para que
-/// desplazarse una fila no deje un hueco sin calcular.
-const SIZE_MARGIN: usize = 10;
-
-/// Tiempo sin que se pida una nueva vista previa antes de calcularla de
-/// verdad. Mantener pulsada `j` genera un evento de tecla por cada fila que
-/// cruza el cursor; sin este margen, cada una leería un archivo del disco
-/// para mostrar un fotograma que nadie llega a ver.
-const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
-
-/// Cuántas rutas de una búsqueda recursiva se puntúan y se muestran. Ordenar
-/// doscientas mil en cada pulsación sería trabajo tirado: nadie mira más allá
-/// de las primeras.
-pub const SEARCH_RANK_LIMIT: usize = 500;
-
-/// Freno mínimo entre dos re-puntuaciones de lo que va recogiendo una
-/// búsqueda recursiva. Un recorrido de 200 000 rutas entrega unos 98 lotes, y
-/// puntuar de nuevo lo acumulado tras cada uno —una `String` y una puntuación
-/// difusa por ruta, sobre un vector que no para de crecer— son millones de
-/// puntuaciones en el hilo del bucle: se gastaba en el ranker justo la
-/// fluidez que el recorrido en segundo plano compra.
-const RANK_THROTTLE: Duration = Duration::from_millis(120);
-
-/// …y como una pasada sobre 200 000 rutas puede costar bastante más que el
-/// freno mínimo, el freno de verdad es proporcional a lo que costó la última:
-/// así el ranker nunca se queda con más de una fracción del tiempo del bucle,
-/// por grande que sea el árbol. En un árbol pequeño la pasada no se nota y
-/// manda `RANK_THROTTLE`.
-const RANK_DUTY: u32 = 4;
-
-/// Cuántos nombres se enumeran en el cuerpo de un diálogo de confirmación.
-/// Más allá de esto el diálogo no cabría en la pantalla y el usuario acabaría
-/// confirmando algo cuyo final no puede leer; el resto se resume en una línea.
-const MAX_LISTA: usize = 12;
-
-/// Cada cuánto puede el hilo de una operación mandar un aviso de progreso.
-/// Copiar un árbol de miles de archivos reportaría uno por archivo y llenaría
-/// el canal de avisos que nadie llega a dibujar.
-const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -231,14 +192,17 @@ pub struct App {
     /// Contador para animar el spinner.
     pub frame: usize,
     op: Option<std::thread::JoinHandle<()>>,
-    /// Filas visibles de la columna central.
+    /// Filas visibles de la columna central. No es configuración y por eso no
+    /// está en `config`: lo mide `ui::render` a partir del alto real de la
+    /// terminal en cada dibujado. El valor con el que nace solo tiene que
+    /// aguantar hasta el primer render.
     pub viewport: usize,
     pub tx: Sender<AppEvent>,
 }
 
 impl App {
     pub fn new(cwd: PathBuf, icons: bool, tx: Sender<AppEvent>) -> anyhow::Result<App> {
-        let sizes = SizeService::new(4, tx.clone());
+        let sizes = SizeService::new(SIZE_WORKERS, tx.clone());
         let mut app = App {
             cwd,
             entries: Vec::new(),
@@ -826,18 +790,19 @@ impl App {
 
     /// Una línea por elemento —nombre y peso— para el cuerpo de un diálogo:
     /// es lo que el usuario lee mientras decide si destruye algo. La lista se
-    /// corta a `MAX_LISTA` para que el diálogo siga cabiendo en la pantalla.
+    /// corta a `DIALOG_LIST_MAX` para que el diálogo siga cabiendo en la
+    /// pantalla.
     fn describir(&self, paths: &[PathBuf]) -> Vec<String> {
         let mut lineas: Vec<String> = paths
             .iter()
-            .take(MAX_LISTA)
+            .take(DIALOG_LIST_MAX)
             .map(|p| {
                 let barra = if self.es_dir(p) { "/" } else { "" };
                 format!("{}{barra}  ({})", nombre_de(p), self.peso_de(p))
             })
             .collect();
-        if paths.len() > MAX_LISTA {
-            lineas.push(format!("… y {} más", paths.len() - MAX_LISTA));
+        if paths.len() > DIALOG_LIST_MAX {
+            lineas.push(format!("… y {} más", paths.len() - DIALOG_LIST_MAX));
         }
         lineas
     }

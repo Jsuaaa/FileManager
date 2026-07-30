@@ -11,15 +11,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
 
 use crate::app::App;
+use crate::config::PREVIEW_SNIFF;
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::fs::listing::{ListOptions, read_dir};
 use crate::ui::theme;
-
-/// Cuántos bytes se leen para decidir si un archivo es texto o binario. No
-/// hace falta leer más: si el arranque no es texto válido, el resto tampoco
-/// se va a mostrar.
-const SNIFF: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub enum Preview {
@@ -39,8 +35,8 @@ pub enum Preview {
 }
 
 /// Decide qué mostrar para `entry` sin arriesgarse a volcar bytes binarios en
-/// la terminal: solo se leen como texto los primeros `SNIFF` bytes, y solo si
-/// son UTF-8 válido y no contienen ningún byte nulo.
+/// la terminal: solo se leen como texto los primeros `PREVIEW_SNIFF` bytes, y
+/// solo si son UTF-8 válido y no contienen ningún byte nulo.
 pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
     if entry.is_dir() {
         return match read_dir(&entry.path, opts) {
@@ -55,7 +51,7 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
     let Ok(mut f) = std::fs::File::open(&entry.path) else {
         return Preview::Denied;
     };
-    let mut buf = vec![0u8; SNIFF.min(entry.len as usize)];
+    let mut buf = vec![0u8; PREVIEW_SNIFF.min(entry.len as usize)];
     let Ok(n) = f.read(&mut buf) else {
         return Preview::Denied;
     };
@@ -67,14 +63,14 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
         return preview_binaria(entry);
     }
 
-    // El corte de SNIFF puede caer en medio de un carácter multibyte (una
-    // tilde, una eñe...): eso sigue siendo texto válido, solo que truncado, y
-    // no hay que confundirlo con UTF-8 de verdad inválido. `error_len()` es
-    // la forma de distinguirlos: da `None` exactamente cuando el error es un
-    // fin de entrada inesperado (el arranque de una secuencia que una
-    // continuación posterior —nunca leída, porque cayó tras el corte—
-    // habría completado), y `Some` cuando la secuencia ya es inválida con los
-    // bytes que hay.
+    // El corte de PREVIEW_SNIFF puede caer en medio de un carácter multibyte
+    // (una tilde, una eñe...): eso sigue siendo texto válido, solo que
+    // truncado, y no hay que confundirlo con UTF-8 de verdad inválido.
+    // `error_len()` es la forma de distinguirlos: da `None` exactamente
+    // cuando el error es un fin de entrada inesperado (el arranque de una
+    // secuencia que una continuación posterior —nunca leída, porque cayó tras
+    // el corte— habría completado), y `Some` cuando la secuencia ya es
+    // inválida con los bytes que hay.
     match std::str::from_utf8(&buf) {
         Ok(_) => {}
         Err(e) if e.error_len().is_none() => {
@@ -285,25 +281,25 @@ mod tests {
         ));
     }
 
-    // Finding 1: un carácter multibyte partido justo por el corte de SNIFF
-    // (8 KB) seguía siendo texto UTF-8 válido, pero `from_utf8(&buf).is_err()`
-    // no distinguía "truncado a mitad de carácter" de "de verdad inválido", así
-    // que cualquier .txt cuya tilde cayera justo ahí se veía como binario. Con
-    // acentos —la mayoría de los archivos, en español— esto podía depender solo
-    // de la longitud del archivo.
+    // Finding 1: un carácter multibyte partido justo por el corte de
+    // PREVIEW_SNIFF (8 KB) seguía siendo texto UTF-8 válido, pero
+    // `from_utf8(&buf).is_err()` no distinguía "truncado a mitad de carácter"
+    // de "de verdad inválido", así que cualquier .txt cuya tilde cayera justo
+    // ahí se veía como binario. Con acentos —la mayoría de los archivos, en
+    // español— esto podía depender solo de la longitud del archivo.
     #[test]
     fn un_texto_valido_no_se_confunde_con_binario_si_el_corte_de_8kb_parte_un_caracter() {
         let d = TempDir::new().unwrap();
         // Reproduce el caso reportado: un .txt de 8212 bytes cuya única tilde
-        // queda partida por el corte de lectura de 8 KB (SNIFF). El primer
-        // byte de "é" es el byte en la posición SNIFF-1 (el último que se
-        // lee); su continuación cae en la posición SNIFF, la primera que se
-        // queda fuera del sniff.
-        let relleno = "a".repeat(SNIFF - 1);
+        // queda partida por el corte de lectura de 8 KB (PREVIEW_SNIFF). El
+        // primer byte de "é" es el byte en la posición PREVIEW_SNIFF-1 (el
+        // último que se lee); su continuación cae en la posición
+        // PREVIEW_SNIFF, la primera que se queda fuera del sniff.
+        let relleno = "a".repeat(PREVIEW_SNIFF - 1);
         let mut contenido = format!("{relleno}é");
         // Relleno inerte tras el corte: nunca se lee (el sniff se detiene en
-        // SNIFF bytes), solo reproduce el tamaño exacto del informe por si
-        // algún día `entry.len` entra en el cálculo.
+        // PREVIEW_SNIFF bytes), solo reproduce el tamaño exacto del informe
+        // por si algún día `entry.len` entra en el cálculo.
         contenido.push_str(&"x".repeat(8212 - contenido.len()));
         assert_eq!(contenido.len(), 8212, "reproduce el tamaño exacto del informe");
         fs::write(d.path().join("tilde.txt"), &contenido).unwrap();
@@ -319,7 +315,7 @@ mod tests {
                 assert_eq!(lineas.len(), 1, "líneas inesperadas: {lineas:?}");
                 assert_eq!(
                     lineas[0],
-                    "a".repeat(SNIFF - 1),
+                    "a".repeat(PREVIEW_SNIFF - 1),
                     "el contenido antes de la tilde partida debe conservarse íntegro y sin \
                      carácter de reemplazo al final"
                 );
