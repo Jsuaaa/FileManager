@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -17,7 +18,7 @@ use crate::fs::entry::Entry;
 use crate::fs::listing::{self, ListOptions, SortKey};
 use crate::fs::search::{Query, RecursiveSearch};
 use crate::fs::sizer::SizeService;
-use crate::ui::preview::Preview;
+use crate::ui::preview::{self, Preview};
 
 /// Un toast dura unos cuatro segundos, y el tick va a 120 ms.
 const TOAST_FRAMES: u16 = 33;
@@ -25,6 +26,12 @@ const TOAST_FRAMES: u16 = 33;
 /// Filas de más allá del viewport cuyo peso se pide por adelantado, para que
 /// desplazarse una fila no deje un hueco sin calcular.
 const SIZE_MARGIN: usize = 10;
+
+/// Tiempo sin que se pida una nueva vista previa antes de calcularla de
+/// verdad. Mantener pulsada `j` genera un evento de tecla por cada fila que
+/// cruza el cursor; sin este margen, cada una leería un archivo del disco
+/// para mostrar un fotograma que nadie llega a ver.
+const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -123,6 +130,9 @@ pub struct App {
     pub parent_entries: Vec<Entry>,
     pub parent_cursor: usize,
     pub preview: Preview,
+    /// Instante de la última petición de vista previa aún sin resolver;
+    /// `None` cuando `preview` ya está al día. Ver `PREVIEW_DEBOUNCE`.
+    preview_pending_since: Option<Instant>,
     pub marks: HashSet<PathBuf>,
     pub clipboard: Option<Cut>,
     pub mode: Mode,
@@ -155,6 +165,7 @@ impl App {
             parent_entries: Vec::new(),
             parent_cursor: 0,
             preview: Preview::None,
+            preview_pending_since: None,
             marks: HashSet::new(),
             clipboard: None,
             mode: Mode::Normal,
@@ -205,6 +216,18 @@ impl App {
                     if t.frames == 0 {
                         self.toast = None;
                     }
+                }
+                // Solo se recalcula si ha pasado el debounce desde la última
+                // petición: mientras el cursor se sigue moviendo, cada nueva
+                // petición reinicia `preview_pending_since` y esta rama no se
+                // cumple, así que una ráfaga de teclas no dispara ni un solo
+                // cálculo hasta que el cursor se asienta.
+                if self.preview_pending_since.is_some_and(|since| since.elapsed() >= PREVIEW_DEBOUNCE) {
+                    self.preview = match self.selected() {
+                        Some(e) => preview::compute(e, &self.opts, self.viewport),
+                        None => Preview::None,
+                    };
+                    self.preview_pending_since = None;
                 }
                 Flow::Continue
             }
@@ -445,15 +468,86 @@ impl App {
         }
     }
 
-    /// Recalcula la vista previa del elemento bajo el cursor.
+    /// Pide recalcular la vista previa del elemento bajo el cursor. No la
+    /// calcula al instante: solo marca el momento de la petición, y es
+    /// `on_event` quien la resuelve de verdad tras `PREVIEW_DEBOUNCE` sin
+    /// que llegue una petición más reciente.
     fn update_preview(&mut self) {
-        // TAREA 10: `ui::preview::compute` todavía es un `todo!()`, así que de
-        // momento solo se limpia —si no, quedaría colgada la vista previa del
-        // elemento anterior—. En cuanto esa tarea lo implemente, el cuerpo es:
-        //     self.preview = match self.selected() {
-        //         Some(e) => preview::compute(e, &self.opts, self.viewport),
-        //         None => Preview::None,
-        //     };
-        self.preview = Preview::None;
+        self.preview_pending_since = Some(Instant::now());
+    }
+}
+
+// TAREA 10: el resto del comportamiento de `App` lo cubre el test de
+// integración `tests/navegacion.rs` (tarea 8); estos son solo del debounce de
+// la vista previa, que esa suite no ejerce porque no manda `AppEvent::Tick`.
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::thread;
+
+    use crossbeam_channel::unbounded;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn tecla(c: char) -> AppEvent {
+        AppEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn la_vista_previa_no_se_calcula_al_construir_la_app() {
+        // `App::new` deja pedida la vista previa inicial, pero calcularla —
+        // leer un archivo del disco— es trabajo de `on_event(Tick)`, no de la
+        // construcción.
+        let d = TempDir::new().unwrap();
+        fs::write(d.path().join("a.txt"), b"contenido").unwrap();
+        let (tx, _rx) = unbounded();
+        let app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+        assert!(matches!(app.preview, Preview::None));
+    }
+
+    #[test]
+    fn un_tick_inmediato_no_basta_para_calcular_la_vista_previa() {
+        // Sin esperar el debounce, un `Tick` que llega justo después de mover
+        // el cursor no debe disparar el cálculo.
+        let d = TempDir::new().unwrap();
+        fs::write(d.path().join("a.txt"), b"contenido").unwrap();
+        let (tx, _rx) = unbounded();
+        let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+        app.on_event(AppEvent::Tick);
+        assert!(matches!(app.preview, Preview::None));
+    }
+
+    #[test]
+    fn mover_el_cursor_deprisa_no_calcula_una_vista_previa_por_fila() {
+        let d = TempDir::new().unwrap();
+        fs::write(d.path().join("a.txt"), b"contenido de a").unwrap();
+        fs::write(d.path().join("b.txt"), b"contenido de b").unwrap();
+        let (tx, _rx) = unbounded();
+        let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+        app.open_files = false;
+
+        // Simula mantener pulsada `j`: cada tecla reinicia el debounce antes
+        // de que le dé tiempo a cumplirse, así que ningún `Tick` intercalado
+        // debería llegar a calcular nada todavía.
+        for _ in 0..5 {
+            app.on_event(tecla('j'));
+            app.on_event(AppEvent::Tick);
+            assert!(
+                matches!(app.preview, Preview::None),
+                "no debe calcularse mientras el cursor sigue moviéndose"
+            );
+        }
+
+        // El cursor se asienta: pasado el debounce, el próximo Tick sí
+        // calcula, y lo hace sobre la fila final, no sobre alguna intermedia
+        // por la que el cursor pasó de largo.
+        thread::sleep(PREVIEW_DEBOUNCE + Duration::from_millis(40));
+        app.on_event(AppEvent::Tick);
+        assert!(
+            matches!(&app.preview, Preview::Text(v) if v.first().map(String::as_str) == Some("contenido de b")),
+            "tras asentarse debe calcular la vista previa de la fila final: {:?}",
+            app.preview
+        );
     }
 }

@@ -1,18 +1,166 @@
-//! Modales: confirmación, entrada de texto, progreso, informe y ayuda.
+//! Modales: confirmación, entrada de texto, borrado permanente, progreso,
+//! informe y ayuda.
 //!
-//! TAREA 12: aquí solo están las firmas.
-#![allow(dead_code, unused_variables)]
-
+//! Ninguna operación que toque el disco (renombrar, mover, Papelera, borrado
+//! permanente) ocurre sin pasar antes por uno de estos diálogos: son la
+//! última oportunidad del usuario para frenar algo irreversible. El color
+//! del borde es la señal de gravedad: cian para pedir texto, amarillo para
+//! una confirmación normal, rojo para el borrado permanente. Este último no
+//! se confirma con una tecla: hay que escribir el nombre exacto del elemento,
+//! y el texto solo se pone verde cuando coincide.
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Wrap};
 
-use crate::app::Modal;
+use crate::app::{Modal, Severity};
+use crate::ui::theme;
 
+/// Centra un rectángulo de `w`×`h` dentro de `area`, repartiendo el margen
+/// sobrante en partes iguales a cada lado.
 pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
-    todo!("TAREA 12")
+    let [_, medio, _] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(h), Constraint::Fill(1)])
+            .areas(area);
+    let [_, dentro, _] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(w), Constraint::Fill(1)])
+            .areas(medio);
+    dentro
 }
 
-pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
-    // TAREA 12: cuerpo vacío a propósito, no `todo!()`: lo llama `ui::render`
-    // en cuanto el modo es `Mode::Modal`.
+/// Cuántas filas ocupará `linea` una vez envuelta a `interior` columnas de
+/// ancho. Aproxima el mismo reparto que hará `Wrap` (que corta por palabra,
+/// no por columna): al dividir por una columna menos de la real nos queda un
+/// margen de seguridad para no quedarnos cortos cuando un salto de palabra
+/// deja hueco sin usar al final de una fila.
+fn filas_envueltas(linea: &Line, interior: u16) -> u16 {
+    let divisor = interior.saturating_sub(1).max(1);
+    (linea.width() as u16).div_ceil(divisor).max(1)
 }
+
+/// Dibuja el marco común a todos los modales: recorta el tamaño al hueco
+/// disponible (para no entrar en pánico en una terminal diminuta) contando
+/// las filas que ocupará el texto ya envuelto —una línea larga (una ruta, el
+/// texto de ayuda) puede necesitar más de una fila y el borde no debe
+/// recortarla sin avisar—, limpia lo que hubiera debajo y pinta el bloque
+/// con borde coloreado según `sev`.
+fn pintar(frame: &mut Frame, area: Rect, titulo: &str, sev: Severity, cuerpo: Vec<Line>, w: u16) {
+    let ancho = w.min(area.width.saturating_sub(4));
+    let interior = ancho.saturating_sub(4); // 2 de borde + 2 del padding horizontal
+    let filas: u16 = cuerpo.iter().map(|l| filas_envueltas(l, interior)).sum();
+    let alto = (filas + 4).min(area.height.saturating_sub(2));
+    let zona = centered(area, ancho, alto);
+
+    // Clear borra lo que hubiera debajo; sin él el modal se ve translúcido y
+    // se transparentan las tres columnas.
+    frame.render_widget(Clear, zona);
+    let bloque = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme::severity_style(sev))
+        .padding(Padding::horizontal(1))
+        .title(Line::styled(format!(" {titulo} "), theme::severity_style(sev)));
+
+    frame.render_widget(
+        Paragraph::new(cuerpo).block(bloque).wrap(Wrap { trim: false }),
+        zona,
+    );
+}
+
+fn pie(texto: &str) -> Line<'static> {
+    Line::styled(texto.to_string(), Style::new().fg(Color::DarkGray))
+}
+
+/// Dibuja el modal activo, sea cual sea su variante. Se llama después de
+/// pintar las tres columnas y la barra de estado, así que siempre queda
+/// encima de todo.
+pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
+    match modal {
+        Modal::Confirm { title, body, severity, .. } => {
+            let mut cuerpo: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
+            cuerpo.push(Line::raw(""));
+            cuerpo.push(pie("enter confirmar · esc cancelar"));
+            pintar(frame, area, title, *severity, cuerpo, 60);
+        }
+        Modal::Input { title, buffer, cursor, .. } => {
+            let (izq, der) = buffer.split_at((*cursor).min(buffer.len()));
+            let cuerpo = vec![
+                Line::from(vec![
+                    Span::raw(izq.to_string()),
+                    Span::styled("█", Style::new().fg(theme::ACCENT)),
+                    Span::raw(der.to_string()),
+                ]),
+                Line::raw(""),
+                pie("enter confirmar · esc cancelar"),
+            ];
+            pintar(frame, area, title, Severity::Info, cuerpo, 60);
+        }
+        Modal::TypeToConfirm { title, expected, buffer, .. } => {
+            let coincide = buffer == expected;
+            let cuerpo = vec![
+                Line::from(vec![
+                    Span::raw("Escribe "),
+                    Span::styled(
+                        format!("«{expected}»"),
+                        theme::severity_style(Severity::Danger),
+                    ),
+                    Span::raw(" para confirmar:"),
+                ]),
+                Line::raw(""),
+                Line::from(vec![
+                    Span::raw("> "),
+                    Span::styled(
+                        buffer.clone(),
+                        if coincide {
+                            Style::new().fg(Color::Green)
+                        } else {
+                            Style::new().fg(Color::Reset)
+                        },
+                    ),
+                    Span::styled("█", Style::new().fg(theme::ACCENT)),
+                ]),
+                Line::raw(""),
+                pie("enter confirmar · esc cancelar"),
+            ];
+            pintar(frame, area, title, Severity::Danger, cuerpo, 60);
+        }
+        Modal::Progress { label, done, total } => {
+            let pct = if *total == 0 { 0 } else { done * 100 / total };
+            let llenas = (pct as usize * 40) / 100;
+            let cuerpo = vec![
+                Line::raw(label.clone()),
+                Line::raw(""),
+                Line::from(vec![
+                    Span::styled("█".repeat(llenas), Style::new().fg(theme::ACCENT)),
+                    Span::styled("░".repeat(40 - llenas), Style::new().fg(Color::DarkGray)),
+                    Span::raw(format!(" {pct}%")),
+                ]),
+            ];
+            pintar(frame, area, "Trabajando", Severity::Info, cuerpo, 50);
+        }
+        Modal::Report { title, lines, scroll } => {
+            let cuerpo: Vec<Line> = lines
+                .iter()
+                .skip(*scroll as usize)
+                .map(|l| Line::raw(l.clone()))
+                .chain(std::iter::once(pie("j/k desplazar · esc cerrar")))
+                .collect();
+            pintar(frame, area, title, Severity::Warn, cuerpo, 70);
+        }
+        Modal::Help => {
+            let cuerpo: Vec<Line> = AYUDA.lines().map(|l| Line::raw(l.to_string())).collect();
+            pintar(frame, area, "Atajos", Severity::Info, cuerpo, 66);
+        }
+    }
+}
+
+const AYUDA: &str = "\
+Navegar   j k ↑↓  mover        h l ←→  salir/entrar   enter  abrir
+          g G     inicio/fin   ^d ^u   media página   ~      ir a home
+Vista     .       ocultos      s       ordenar        S      invertir
+          R       recargar     ?       ayuda          q      salir
+Buscar    /       buscar (* al principio = recursivo)
+          n N     siguiente / anterior coincidencia
+Marcar    espacio marcar       ^a      marcar todo    esc    limpiar
+Operar    r       renombrar    x       cortar         p      pegar aquí
+          d       a la Papelera         D             borrado permanente";

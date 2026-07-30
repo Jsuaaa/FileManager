@@ -1,14 +1,78 @@
 //! Barra de estado: conteos, criterio de orden, atajos y toasts.
 //!
 //! TAREA 11: aquí solo está la firma.
-#![allow(dead_code, unused_variables)]
 
+use unicode_width::UnicodeWidthStr;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
 
-use crate::app::App;
+use crate::app::{App, Mode};
+use crate::fs::format;
+use crate::ui::theme;
 
 pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
-    // TAREA 11: cuerpo vacío a propósito, no `todo!()`: `ui::render` lo llama en
-    // cada fotograma y el esqueleto tiene que poder dibujar un marco vacío.
+    let [info, aviso] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+
+    // Izquierda: cuántos hay, cuánto pesan y cómo están ordenados.
+    let total: u64 = app
+        .filtered
+        .iter()
+        .map(|i| {
+            let e = &app.entries[*i];
+            if e.is_dir() {
+                app.sizes.get(&e.path).bytes().unwrap_or(0)
+            } else {
+                e.len
+            }
+        })
+        .sum();
+
+    let mut izquierda = vec![
+        Span::raw(format!(" {} elementos", app.filtered.len())),
+        Span::styled(" · ", Style::new().fg(Color::DarkGray)),
+        Span::styled(format::size(total), theme::size_style(Some(total))),
+        Span::styled(" · ", Style::new().fg(Color::DarkGray)),
+        Span::styled(app.opts.sort.label(), Style::new().fg(Color::DarkGray)),
+    ];
+    if !app.marks.is_empty() {
+        izquierda.push(Span::styled(" · ", Style::new().fg(Color::DarkGray)));
+        izquierda.push(Span::styled(
+            format!("{} marcado{}", app.marks.len(), if app.marks.len() == 1 { "" } else { "s" }),
+            Style::new().fg(Color::Yellow),
+        ));
+    }
+    if let Some(cut) = &app.clipboard {
+        izquierda.push(Span::styled(
+            format!(" · {} cortado{}", cut.items.len(), if cut.items.len() == 1 { "" } else { "s" }),
+            Style::new().fg(Color::Magenta),
+        ));
+    }
+
+    let derecha = match &app.mode {
+        Mode::Search { .. } => "enter aceptar · esc cancelar",
+        Mode::Modal(_) => "enter confirmar · esc cancelar",
+        Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
+    };
+
+    let derecha_width = derecha.width() as u16 + 1;
+    let [zi, zd] = Layout::horizontal([Constraint::Min(20), Constraint::Length(derecha_width)])
+        .areas(info);
+    frame.render_widget(Paragraph::new(Line::from(izquierda)), zi);
+    frame.render_widget(
+        Paragraph::new(Line::styled(derecha, Style::new().fg(Color::DarkGray)))
+            .right_aligned(),
+        zd,
+    );
+
+    // Segunda línea: el toast, si lo hay.
+    if let Some(t) = &app.toast {
+        frame.render_widget(
+            Paragraph::new(Line::styled(format!(" {}", t.text), theme::severity_style(t.severity))),
+            aviso,
+        );
+    }
 }
