@@ -27,6 +27,60 @@ fn lineas(t: &Terminal<TestBackend>) -> Vec<String> {
         .collect()
 }
 
+/// Spec §11: una carpeta ilegible enseña un panel con el motivo. Una columna
+/// central vacía y muda es indistinguible de una carpeta vacía de verdad.
+#[test]
+fn una_carpeta_ilegible_dibuja_el_motivo_en_la_columna_central() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = TempDir::new().unwrap();
+    let secreta = d.path().join("secreta");
+    fs::create_dir(&secreta).unwrap();
+    fs::set_permissions(&secreta, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&secreta).is_ok() {
+        // Como root no hay permiso que denegar.
+        fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let (tx, _rx) = unbounded();
+    let mut app = App::new(secreta.clone(), false, tx).unwrap();
+    let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
+    t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
+    let out = lineas(&t).join("\n");
+    fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(out.contains("No se puede leer"), "el panel dice que no se pudo leer:\n{out}");
+    assert!(out.contains("permiso denegado"), "y por qué:\n{out}");
+}
+
+/// Y el panel no puede desbordar la columna a ningún ancho, igual que el
+/// listado normal.
+#[test]
+fn el_panel_de_carpeta_ilegible_no_desborda_a_ningun_ancho() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = TempDir::new().unwrap();
+    let secreta = d.path().join("una-carpeta-con-un-nombre-larguísimo-que-no-cabe");
+    fs::create_dir(&secreta).unwrap();
+    fs::set_permissions(&secreta, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&secreta).is_ok() {
+        fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let (tx, _rx) = unbounded();
+    let mut app = App::new(secreta.clone(), false, tx).unwrap();
+    for ancho in [1u16, 3, 8, 15, 22, 33, 60, 100] {
+        let mut t = Terminal::new(TestBackend::new(ancho, 8)).unwrap();
+        t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
+        for l in lineas(&t) {
+            assert_eq!(l.chars().count(), ancho as usize, "ancho={ancho}: una fila desbordó");
+        }
+    }
+    fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[test]
 fn las_tres_columnas_miller_se_dibujan_juntas_con_bordes_redondeados_y_los_nombres_dentro() {
     let d = TempDir::new().unwrap();

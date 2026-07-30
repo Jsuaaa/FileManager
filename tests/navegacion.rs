@@ -150,6 +150,130 @@ fn el_cursor_se_ancla_al_path_cuando_la_lista_se_reordena_por_peso() {
     );
 }
 
+/// La otra mitad del anclaje: releer la carpeta —`R`, `.`, o volver a entrar
+/// en ella— no puede perder la ordenación por peso. `listing::read_dir`
+/// ordena sin saber de pesos (le pasa `|_| None`), así que releer dejaba el
+/// listado en orden alfabético aunque los pesos ya estuvieran en caché; y
+/// como `SizeService::request` se salta lo ya calculado, tampoco llegaba
+/// ningún `AppEvent::Size` que disparase un reordenado que lo arreglara.
+#[test]
+fn releer_la_carpeta_no_pierde_la_ordenacion_por_peso() {
+    let d = TempDir::new().unwrap();
+    // Igual que arriba: los pesos reales coinciden con los sembrados, así que
+    // da lo mismo si los workers llegan antes o después.
+    for (nombre, bytes) in [("aaa", 3000usize), ("bbb", 10), ("ccc", 1000)] {
+        fs::create_dir(d.path().join(nombre)).unwrap();
+        fs::write(d.path().join(nombre).join("x.bin"), vec![0u8; bytes]).unwrap();
+    }
+    let mut app = app_en(&d.path().to_path_buf());
+    for (nombre, bytes) in [("aaa", 3000u64), ("bbb", 10), ("ccc", 1000)] {
+        app.sizes
+            .set(&d.path().join(nombre), SizeState::Done { bytes, approx: false });
+    }
+
+    app.on_event(tecla('s')); // nombre → peso
+    let orden: Vec<&str> = app.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(orden, vec!["aaa", "ccc", "bbb"], "punto de partida: ordenado por peso");
+
+    app.on_event(tecla('j')); // el cursor sobre "ccc"
+    assert_eq!(app.selected().unwrap().name, "ccc");
+
+    app.on_event(tecla('R')); // releer
+    let orden: Vec<&str> = app.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(orden, vec!["aaa", "ccc", "bbb"], "releer no puede perder el orden por peso");
+    assert_eq!(app.selected().unwrap().name, "ccc", "y el cursor sigue anclado a su elemento");
+
+    app.on_event(tecla('.')); // alternar ocultos: otra relectura
+    let orden: Vec<&str> = app.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(orden, vec!["aaa", "ccc", "bbb"], "alternar ocultos tampoco");
+    assert_eq!(app.selected().unwrap().name, "ccc");
+}
+
+/// Volver a entrar en una carpeta ya escaneada es el tercer camino a
+/// `reload()`, y el que no pasa por ninguna invalidación de la caché.
+#[test]
+fn volver_a_entrar_en_una_carpeta_ya_escaneada_conserva_el_orden_por_peso() {
+    let d = TempDir::new().unwrap();
+    fs::create_dir(d.path().join("madre")).unwrap();
+    for (nombre, bytes) in [("aaa", 3000usize), ("bbb", 10), ("ccc", 1000)] {
+        fs::create_dir(d.path().join("madre").join(nombre)).unwrap();
+        fs::write(d.path().join("madre").join(nombre).join("x.bin"), vec![0u8; bytes]).unwrap();
+    }
+    let mut app = app_en(&d.path().join("madre"));
+    for (nombre, bytes) in [("aaa", 3000u64), ("bbb", 10), ("ccc", 1000)] {
+        app.sizes
+            .set(&d.path().join("madre").join(nombre), SizeState::Done { bytes, approx: false });
+    }
+    app.on_event(tecla('s')); // nombre → peso
+
+    app.on_event(tecla('h')); // sube a la madre
+    app.on_event(tecla('l')); // y vuelve a entrar
+
+    assert_eq!(app.cwd, d.path().join("madre"));
+    let orden: Vec<&str> = app.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(orden, vec!["aaa", "ccc", "bbb"], "el orden por peso sobrevive a la vuelta");
+}
+
+// --- Spec §11: los dos casos en que el disco cambia bajo los pies ----------
+
+/// «Un `cwd` que deja de existir mientras la aplicación corre provoca un
+/// ascenso automático al primer ancestro que sí exista» (spec §11). Sin él, la
+/// carpeta borrada desde fuera dejaba una columna vacía, sin mensaje y sin más
+/// salida que `h`.
+#[test]
+fn un_cwd_que_desaparece_sube_al_primer_ancestro_que_exista() {
+    let d = TempDir::new().unwrap();
+    let hondo = d.path().join("uno/dos/tres");
+    fs::create_dir_all(&hondo).unwrap();
+    let mut app = app_en(&hondo);
+    assert_eq!(app.cwd, hondo, "precondición: se arranca dentro");
+
+    // Se lo llevan por delante desde fuera, con la aplicación abierta: se van
+    // «tres» y «dos», así que el primer ancestro vivo es «uno».
+    fs::remove_dir_all(d.path().join("uno/dos")).unwrap();
+    app.on_event(tecla('R'));
+
+    assert_eq!(app.cwd, d.path().join("uno"), "sube al primer ancestro que sigue existiendo");
+    assert!(app.listing_error.is_none(), "y lo que se lee allí se lee bien");
+    let aviso = app.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(aviso.contains("ya no existe"), "y el ascenso se explica: «{aviso}»");
+}
+
+/// La otra mitad de §11: «Directorios ilegibles durante la navegación
+/// muestran un panel con el motivo, no un panic». Entrar en una carpeta sin
+/// permiso de lectura se veía exactamente igual que entrar en una vacía.
+#[test]
+fn una_carpeta_ilegible_dice_por_que_no_se_ve_nada() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = TempDir::new().unwrap();
+    let secreta = d.path().join("secreta");
+    fs::create_dir(&secreta).unwrap();
+    fs::write(secreta.join("dentro.txt"), b"x").unwrap();
+    fs::set_permissions(&secreta, fs::Permissions::from_mode(0o000)).unwrap();
+
+    // Como root no hay permiso que denegar y no habría nada que ejercer.
+    if fs::read_dir(&secreta).is_ok() {
+        fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let mut app = app_en(&d.path().to_path_buf());
+    app.on_event(tecla('l')); // entra en «secreta»
+    let (cwd, entradas, motivo) = (app.cwd.clone(), app.entries.len(), app.listing_error.clone());
+    // Devolver los permisos ANTES de que el `TempDir` se borre: sin ellos no
+    // se puede, y el árbol se quedaría en disco.
+    fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(cwd, secreta, "se entra igual: no se deja leer, pero existe");
+    assert_eq!(entradas, 0, "y no hay nada que listar");
+    assert_eq!(
+        motivo.as_deref(),
+        Some("permiso denegado"),
+        "una carpeta ilegible no puede parecer una carpeta vacía"
+    );
+}
+
 #[test]
 fn q_sale_y_las_demas_teclas_no() {
     let d = arbol();

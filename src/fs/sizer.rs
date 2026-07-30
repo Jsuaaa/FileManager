@@ -61,6 +61,34 @@ fn mtime_of(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
+/// Guarda `state` en la caché salvo cuando hacerlo sería perder información:
+/// un estado sin bytes definitivos —`Partial`, `Computing`…— no reemplaza a un
+/// `Done` que todavía vale. Devuelve si llegó a escribir.
+///
+/// Es lo único que separa a un worker rezagado del peso ya calculado de una
+/// carpeta. Tras `bump_generation` la cola se vacía, así que la misma ruta
+/// puede volver a pedirse y terminar en otro hilo mientras el primero sigue
+/// recorriéndola; el primero despertaba luego, se veía cancelado y dejaba su
+/// parcial encima del resultado bueno, y la carpeta se quedaba enseñando
+/// «>890 MB» hasta que algo la invalidara.
+///
+/// La condición mira también el mtime a propósito: la regla protege lo que
+/// sigue siendo válido, no lo caducado. Si la carpeta cambió desde que se
+/// calculó, el progreso de su recálculo sí tiene que poder verse.
+fn guardar(cache: &Mutex<HashMap<PathBuf, CacheEntry>>, path: &Path, state: SizeState) -> bool {
+    let mtime = mtime_of(path);
+    let mut cache = cache.lock().unwrap();
+    if state.bytes().is_none()
+        && let Some(previo) = cache.get(path)
+        && previo.state.bytes().is_some()
+        && previo.mtime == mtime
+    {
+        return false;
+    }
+    cache.insert(path.to_path_buf(), CacheEntry { state, mtime });
+    true
+}
+
 impl SizeService {
     pub fn new(threads: usize, tx: Sender<AppEvent>) -> SizeService {
         let (tx_job, rx_job): (Sender<Job>, Receiver<Job>) = unbounded();
@@ -115,13 +143,16 @@ impl SizeService {
                         SizeState::Done { bytes, approx }
                     };
 
-                    cache.lock().unwrap().insert(
-                        job.path.clone(),
-                        CacheEntry { state, mtime: mtime_of(&job.path) },
-                    );
+                    let escrito = guardar(&cache, &job.path, state);
                     queued.lock().unwrap().remove(&job.path);
                     active.fetch_sub(1, Ordering::Relaxed);
-                    let _ = tx.send(AppEvent::Size { path: job.path, state });
+                    // Lo que no se guarda tampoco se anuncia: `App` refleja en
+                    // la caché cada `AppEvent::Size` que recibe, así que
+                    // mandarlo volvería a meter por la puerta de atrás justo
+                    // el parcial que se acaba de descartar.
+                    if escrito {
+                        let _ = tx.send(AppEvent::Size { path: job.path, state });
+                    }
                 }
             });
         }
@@ -168,11 +199,10 @@ impl SizeService {
 
     /// Los workers solo cachean el resultado final; el progreso parcial que
     /// llega por `AppEvent::Size` lo guarda aquí el bucle de la aplicación.
+    /// Rige la misma regla que para los workers (ver [`guardar`]): un estado
+    /// sin bytes definitivos no reemplaza a un `Done` que sigue valiendo.
     pub fn set(&self, path: &Path, state: SizeState) {
-        self.cache
-            .lock()
-            .unwrap()
-            .insert(path.to_path_buf(), CacheEntry { state, mtime: mtime_of(path) });
+        guardar(&self.cache, path, state);
     }
 
     /// Lo llama `R` (refrescar) y, tras mover/borrar/copiar, las operaciones
@@ -335,6 +365,97 @@ mod tests {
         }
         assert_eq!(visto, Some(SizeState::Done { bytes: 5000, approx: false }));
         assert_eq!(svc.get(&esperado), SizeState::Done { bytes: 5000, approx: false });
+    }
+
+    /// Un worker al que le cambiaron la generación por debajo termina su
+    /// recorrido a medias y se dispone a guardar un `Partial`. Para entonces
+    /// la misma carpeta puede haberse vuelto a encolar y haber terminado en
+    /// otro hilo: su parcial no puede pisar el resultado bueno, o la carpeta
+    /// se queda enseñando «>890 MB» hasta que algo la invalide.
+    #[test]
+    fn un_worker_cancelado_no_pisa_el_resultado_ya_terminado() {
+        // Bastantes archivos para que el recorrido siga en marcha mientras el
+        // test hace su parte: con un árbol pequeño terminaría antes y no
+        // habría carrera que ejercer.
+        let d = TempDir::new().unwrap();
+        for i in 0..20_000 {
+            fs::write(d.path().join(format!("f{i:05}")), b"x").unwrap();
+        }
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let svc = SizeService::new(1, tx);
+        let raiz = d.path().to_path_buf();
+
+        svc.request(std::slice::from_ref(&raiz));
+        // Hasta que el worker no está dentro del recorrido no hay nada que
+        // adelantar: `active_jobs` sube justo antes de empezar a recorrer.
+        let arranque = Instant::now();
+        while svc.active_jobs() == 0 {
+            assert!(arranque.elapsed() < std::time::Duration::from_secs(5), "el worker no arrancó");
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+
+        // Lo que haría la aplicación con el `Done` fresco de un segundo
+        // worker, mientras el primero sigue recorriendo…
+        svc.set(&raiz, SizeState::Done { bytes: 4_242, approx: false });
+        // …y lo que deja obsoleto al primero.
+        svc.bump_generation();
+
+        let fin = Instant::now();
+        while svc.active_jobs() > 0 {
+            assert!(fin.elapsed() < std::time::Duration::from_secs(10), "el worker no terminó");
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+
+        assert_eq!(
+            svc.get(&raiz),
+            SizeState::Done { bytes: 4_242, approx: false },
+            "el parcial del worker cancelado no puede pisar el resultado bueno"
+        );
+    }
+
+    /// La misma regla, sin carrera: lo que no trae bytes definitivos no
+    /// reemplaza a lo que sí. Vale para el parcial de un worker rezagado y
+    /// para el progreso que `App` refleja en la caché.
+    #[test]
+    fn ni_un_parcial_ni_un_progreso_reemplazan_a_un_resultado_valido() {
+        let d = TempDir::new().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let svc = SizeService::new(1, tx);
+        let p = d.path().to_path_buf();
+
+        svc.set(&p, SizeState::Done { bytes: 1_000, approx: false });
+        svc.set(&p, SizeState::Partial(7));
+        assert_eq!(svc.get(&p), SizeState::Done { bytes: 1_000, approx: false });
+        svc.set(&p, SizeState::Computing(7));
+        assert_eq!(svc.get(&p), SizeState::Done { bytes: 1_000, approx: false });
+
+        // Pero un resultado nuevo sí manda sobre el viejo.
+        svc.set(&p, SizeState::Done { bytes: 2_000, approx: false });
+        assert_eq!(svc.get(&p), SizeState::Done { bytes: 2_000, approx: false });
+    }
+
+    /// El contrapeso: la regla protege lo válido, no lo caducado. Si la
+    /// carpeta cambió desde que se calculó, el progreso del recálculo tiene
+    /// que poder verse.
+    #[test]
+    fn un_progreso_si_reemplaza_a_un_resultado_ya_caducado() {
+        let d = TempDir::new().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let svc = SizeService::new(1, tx);
+        let p = d.path().to_path_buf();
+
+        svc.set(&p, SizeState::Done { bytes: 1_000, approx: false });
+        // Tocar la carpeta mueve su mtime: lo cacheado deja de valer.
+        thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(p.join("nuevo.bin"), b"x").unwrap();
+        assert_ne!(mtime_of(&p), None);
+
+        svc.set(&p, SizeState::Computing(7));
+        assert_eq!(
+            svc.get(&p),
+            SizeState::Computing(7),
+            "un peso caducado no puede blindarse contra el recálculo"
+        );
     }
 
     #[test]

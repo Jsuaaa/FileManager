@@ -1,6 +1,5 @@
 //! Canal unificado de eventos: teclado, redimensionado, tick y los mensajes
 //! que mandan los hilos de fondo (pesos, búsqueda y operaciones).
-#![allow(dead_code)]
 
 use std::path::PathBuf;
 use std::thread;
@@ -16,7 +15,11 @@ pub enum AppEvent {
     Key(KeyEvent),
     Resize(u16, u16),
     Size { path: PathBuf, state: SizeState },
-    SearchBatch { paths: Vec<PathBuf>, done: bool },
+    /// Un lote de rutas de la búsqueda recursiva. `truncated` lo dice el
+    /// propio recorrido cuando topa con el tope de rutas: deducirlo de
+    /// `paths.len()` no funciona —el recorrido para *al* alcanzarlo, así que
+    /// la cuenta que llega nunca lo supera— y el aviso quedaba inalcanzable.
+    SearchBatch { paths: Vec<PathBuf>, done: bool, truncated: bool },
     OpProgress { done: u64, total: u64 },
     OpDone { outcomes: Vec<OpOutcome>, label: String },
     Tick,

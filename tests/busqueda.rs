@@ -118,8 +118,8 @@ fn enter_acepta_el_filtro_y_deja_la_consulta_para_n() {
 fn drenar_hasta_el_final(app: &mut App, rx: &Receiver<AppEvent>) {
     loop {
         match rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(AppEvent::SearchBatch { paths, done }) => {
-                app.on_event(AppEvent::SearchBatch { paths, done });
+            Ok(AppEvent::SearchBatch { paths, done, truncated }) => {
+                app.on_event(AppEvent::SearchBatch { paths, done, truncated });
                 if done {
                     return;
                 }
@@ -246,7 +246,11 @@ fn escape_cancela_el_recorrido_y_devuelve_la_columna_como_estaba() {
     assert_eq!(app.selected().unwrap().name, seleccionado);
 
     // Un lote rezagado del recorrido que ya se canceló no toca nada.
-    app.on_event(AppEvent::SearchBatch { paths: vec![d.path().join("sub")], done: true });
+    app.on_event(AppEvent::SearchBatch {
+        paths: vec![d.path().join("sub")],
+        done: true,
+        truncated: false,
+    });
     assert_eq!(app.filtered, filtrado_antes);
     assert!(matches!(app.mode, Mode::Normal));
 }
@@ -513,9 +517,78 @@ fn ningun_ancho_de_terminal_desborda_una_fila_mientras_se_busca() {
     }
 }
 
-/// El tope de 200 000 rutas no se puede alcanzar en un test, pero el aviso de
-/// que se alcanzó sí se puede exigir: sin él, el usuario creería que lo que ve
-/// es todo lo que hay.
+/// Cada lote que llegaba re-puntuaba el vector acumulado **entero** en el
+/// hilo del bucle de eventos: unos 98 lotes en un recorrido de 200 000 rutas,
+/// y cada pasada aloja una `String` y calcula una puntuación difusa por ruta.
+/// Eso son ~10 millones de puntuaciones bloqueando la interfaz, y se gastaba
+/// en el ranker justo la fluidez que el recorrido en segundo plano compra.
+/// Ahora un lote solo marca la re-puntuación como pendiente y la resuelve el
+/// `Tick`, igual que la vista previa; el último lote sí la hace en el acto,
+/// porque es el que el usuario está esperando.
+#[test]
+fn los_lotes_intermedios_no_repuntuan_en_el_acto() {
+    let d = arbol();
+    let (tx, _rx) = unbounded();
+    let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+
+    // Modo recursivo sin lanzar ningún recorrido: los lotes los pone el test.
+    app.mode = Mode::Search {
+        query: Query::new("*carg"),
+        results: SearchResults::default(),
+        cursor: 0,
+    };
+
+    app.on_event(AppEvent::SearchBatch {
+        paths: vec![d.path().join("Cargo.toml")],
+        done: false,
+        truncated: false,
+    });
+    assert!(
+        resultados(&app).is_empty(),
+        "un lote intermedio no puede repuntuar las rutas acumuladas en el acto"
+    );
+    assert_eq!(recogidas(&app).len(), 1, "pero sí se queda con lo que trae");
+
+    app.on_event(AppEvent::Tick);
+    assert_eq!(resultados(&app).len(), 1, "el tick resuelve la re-puntuación pendiente");
+
+    // Y el último lote no espera a ningún tick: es el resultado final.
+    app.on_event(AppEvent::SearchBatch {
+        paths: vec![d.path().join("sub/carga.rs")],
+        done: true,
+        truncated: false,
+    });
+    assert_eq!(resultados(&app).len(), 2, "el lote final se puntúa en el acto");
+}
+
+/// Escribir es otra cosa: es una consulta nueva que el usuario está mirando,
+/// así que esa sí se puntúa en el acto. Lo que se frena es el goteo de lotes
+/// del recorrido, que no lo pide nadie.
+#[test]
+fn escribir_repuntua_en_el_acto() {
+    let d = arbol();
+    let (tx, rx) = unbounded();
+    let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+
+    app.on_event(especial(KeyCode::Char('/')));
+    app.on_event(tecla('*'));
+    drenar_hasta_el_final(&mut app, &rx);
+    assert!(resultados(&app).len() >= 3, "sin patrón se listan todas las rutas");
+
+    app.on_event(tecla('c'));
+    app.on_event(tecla('a'));
+    app.on_event(tecla('r'));
+    app.on_event(tecla('g'));
+    let ranked = resultados(&app);
+    assert!(
+        !ranked.iter().any(|p| p.ends_with("README.md")),
+        "la consulta nueva se ve sin esperar a ningún tick: {ranked:?}"
+    );
+}
+
+/// El aviso del tope de rutas, dibujado a partir de un estado puesto a mano.
+/// Comprueba el dibujo; que la bandera llegue a encenderse sola es el test de
+/// abajo, y durante mucho tiempo no lo hizo nunca.
 #[test]
 fn al_alcanzar_el_limite_de_rutas_la_cabecera_lo_avisa() {
     let d = arbol();
@@ -537,4 +610,39 @@ fn al_alcanzar_el_limite_de_rutas_la_cabecera_lo_avisa() {
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
     let out = texto(&t);
     assert!(out.contains("límite alcanzado"), "el aviso del tope de rutas:\n{out}");
+}
+
+/// Y la mitad que faltaba: que la bandera se encienda de verdad recorriendo
+/// el disco. Deducirla de `results.paths.len() >= SEARCH_PATH_LIMIT` no
+/// funcionaba —el recorrido para *al* alcanzar el tope, así que la cuenta
+/// nunca lo superaba— y el aviso era literalmente inalcanzable. El tope se
+/// baja con `search_limit` para poder ejercerlo sin 200 000 archivos.
+#[test]
+fn el_recorrido_que_topa_con_el_limite_enciende_el_aviso_de_verdad() {
+    let d = TempDir::new().unwrap();
+    for i in 0..12 {
+        fs::write(d.path().join(format!("carga-{i}.txt")), b"x").unwrap();
+    }
+    let (tx, rx) = unbounded();
+    let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+    app.search_limit = 4;
+
+    app.on_event(especial(KeyCode::Char('/')));
+    for c in "*carga".chars() {
+        app.on_event(tecla(c));
+    }
+    drenar_hasta_el_final(&mut app, &rx);
+
+    match &app.mode {
+        Mode::Search { results, .. } => {
+            assert!(results.truncated, "el recorrido topó con el tope y tiene que decirlo");
+            assert_eq!(results.paths.len(), 4, "y entrega exactamente las rutas del tope");
+        }
+        _ => panic!("no está en modo búsqueda"),
+    }
+
+    let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
+    t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
+    let out = texto(&t);
+    assert!(out.contains("límite alcanzado"), "y la cabecera lo avisa:\n{out}");
 }

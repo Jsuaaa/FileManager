@@ -2,7 +2,6 @@
 //!
 //! TAREA 3: aquí solo están los tipos y las firmas; los cuerpos los rellena
 //! la tarea «Entradas de directorio, listado y ordenación».
-#![allow(dead_code, unused_variables)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

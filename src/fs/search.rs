@@ -4,7 +4,6 @@
 //! mirando (en memoria, al instante); con `*` inicial recorre todo el
 //! subárbol una única vez por sesión de búsqueda y re-puntúa en memoria
 //! lo ya recogido conforme el usuario sigue escribiendo (modelo fzf).
-#![allow(dead_code, unused_variables)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,8 +90,29 @@ pub struct RecursiveSearch {
 
 impl RecursiveSearch {
     pub fn start(root: PathBuf, show_hidden: bool, tx: Sender<AppEvent>) -> RecursiveSearch {
+        RecursiveSearch::start_with_limit(root, show_hidden, SEARCH_PATH_LIMIT, tx)
+    }
+
+    /// Igual que [`RecursiveSearch::start`] pero con el tope de rutas puesto a
+    /// mano. Existe para poder ejercer de verdad el corte por límite: con las
+    /// 200 000 rutas de serie haría falta un árbol de 200 000 archivos, y un
+    /// aviso que solo se puede comprobar a ojo es un aviso sin comprobar —que
+    /// es exactamente como se coló el defecto que esto cierra.
+    pub fn start_with_limit(
+        root: PathBuf,
+        show_hidden: bool,
+        limit: usize,
+        tx: Sender<AppEvent>,
+    ) -> RecursiveSearch {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
+
+        // La levanta el recorrido cuando topa con el tope de rutas, y viaja
+        // con cada lote: el aviso de la cabecera es un hecho que el recorrido
+        // reporta, no algo que la aplicación pueda deducir contando lo que le
+        // llega —parar *al* llegar al tope significa que la cuenta nunca lo
+        // supera, y así el aviso era inalcanzable—.
+        let truncado = Arc::new(AtomicBool::new(false));
 
         thread::spawn(move || {
             let contador = Arc::new(AtomicUsize::new(0));
@@ -101,6 +121,7 @@ impl RecursiveSearch {
             let recolector = {
                 let tx = tx.clone();
                 let flag = Arc::clone(&flag);
+                let truncado = Arc::clone(&truncado);
                 thread::spawn(move || {
                     let mut lote = Vec::with_capacity(2048);
                     let mut ultimo = Instant::now();
@@ -109,7 +130,12 @@ impl RecursiveSearch {
                         if lote.len() >= 2048 || ultimo.elapsed() >= Duration::from_millis(100) {
                             let paths = std::mem::take(&mut lote);
                             ultimo = Instant::now();
-                            if tx.send(AppEvent::SearchBatch { paths, done: false }).is_err() {
+                            let batch = AppEvent::SearchBatch {
+                                paths,
+                                done: false,
+                                truncated: truncado.load(Ordering::Relaxed),
+                            };
+                            if tx.send(batch).is_err() {
                                 return;
                             }
                         }
@@ -117,6 +143,7 @@ impl RecursiveSearch {
                     let _ = tx.send(AppEvent::SearchBatch {
                         paths: lote,
                         done: !flag.load(Ordering::Relaxed),
+                        truncated: truncado.load(Ordering::Relaxed),
                     });
                 })
             };
@@ -139,17 +166,23 @@ impl RecursiveSearch {
                 let tx_path = tx_path.clone();
                 let flag = Arc::clone(&flag);
                 let contador = Arc::clone(&contador);
+                let truncado = Arc::clone(&truncado);
                 Box::new(move |entry| {
                     if flag.load(Ordering::Relaxed) {
                         return WalkState::Quit;
                     }
-                    if contador.fetch_add(1, Ordering::Relaxed) >= SEARCH_PATH_LIMIT {
+                    // Lo que no se manda no gasta cupo: contar también la raíz
+                    // —que nunca se envía, es la carpeta desde la que se
+                    // busca— dejaba el tope en una ruta menos de las pedidas.
+                    let Ok(entry) = entry else { return WalkState::Continue };
+                    if entry.depth() == 0 {
+                        return WalkState::Continue;
+                    }
+                    if contador.fetch_add(1, Ordering::Relaxed) >= limit {
+                        truncado.store(true, Ordering::Relaxed);
                         return WalkState::Quit;
                     }
-                    if let Ok(entry) = entry
-                        && entry.depth() > 0
-                        && tx_path.send(entry.into_path()).is_err()
-                    {
+                    if tx_path.send(entry.into_path()).is_err() {
                         return WalkState::Quit;
                     }
                     WalkState::Continue
@@ -250,7 +283,7 @@ mod tests {
         let mut todas: Vec<PathBuf> = Vec::new();
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-                Ok(crate::event::AppEvent::SearchBatch { paths, done }) => {
+                Ok(crate::event::AppEvent::SearchBatch { paths, done, .. }) => {
                     todas.extend(paths);
                     if done {
                         break;
@@ -261,6 +294,59 @@ mod tests {
             }
         }
         assert!(todas.iter().any(|p| p.ends_with("perdido.txt")));
+    }
+
+    /// Recoge todo lo que suelte un recorrido hasta que se dé por terminado,
+    /// junto con lo que diga sobre haber topado con el tope de rutas.
+    fn recoger(rx: &crossbeam_channel::Receiver<AppEvent>) -> (Vec<PathBuf>, bool) {
+        let mut todas = Vec::new();
+        let mut truncado = false;
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                Ok(AppEvent::SearchBatch { paths, done, truncated }) => {
+                    todas.extend(paths);
+                    truncado |= truncated;
+                    if done {
+                        return (todas, truncado);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => panic!("el recorrido no terminó"),
+            }
+        }
+    }
+
+    /// El tope de rutas se ejerce con un límite pequeño inyectado: con las
+    /// 200 000 de serie no se podría comprobar en un test, y un corte que
+    /// nadie comprueba es exactamente donde se escondía el defecto.
+    #[test]
+    fn el_recorrido_se_corta_al_llegar_al_tope_de_rutas() {
+        let d = TempDir::new().unwrap();
+        for i in 0..10 {
+            fs::write(d.path().join(format!("f{i}.txt")), b"x").unwrap();
+        }
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let _s = RecursiveSearch::start_with_limit(d.path().to_path_buf(), false, 4, tx);
+
+        let (todas, truncado) = recoger(&rx);
+        assert_eq!(todas.len(), 4, "se entregan exactamente las rutas del tope: {todas:?}");
+        assert!(truncado, "y el recorrido dice que se cortó, en vez de dejarlo a deducir");
+    }
+
+    /// El contrapunto: sin corte no hay aviso. Sin esto, una bandera puesta
+    /// siempre a `true` pasaría el test de arriba tan campante.
+    #[test]
+    fn un_recorrido_que_cabe_entero_no_avisa_de_ningun_corte() {
+        let d = TempDir::new().unwrap();
+        for i in 0..3 {
+            fs::write(d.path().join(format!("f{i}.txt")), b"x").unwrap();
+        }
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let _s = RecursiveSearch::start_with_limit(d.path().to_path_buf(), false, 50, tx);
+
+        let (todas, truncado) = recoger(&rx);
+        assert_eq!(todas.len(), 3);
+        assert!(!truncado, "no se cortó nada: no hay nada que avisar");
     }
 
     #[test]
@@ -281,7 +367,7 @@ mod tests {
         let mut todas: Vec<PathBuf> = Vec::new();
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-                Ok(crate::event::AppEvent::SearchBatch { paths, done }) => {
+                Ok(crate::event::AppEvent::SearchBatch { paths, done, .. }) => {
                     todas.extend(paths);
                     if done {
                         break;

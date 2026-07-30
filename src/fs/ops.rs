@@ -1,5 +1,4 @@
 //! Operaciones sobre archivos: renombrar, mover, papelera y borrado.
-#![allow(dead_code, unused_variables)]
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};

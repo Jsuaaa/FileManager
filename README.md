@@ -132,6 +132,7 @@ Idénticos a los que enseña `?` dentro de la aplicación (`^x` significa Ctrl+x
 | `R` | recargar la carpeta actual desde el disco |
 | `?` | abrir la ayuda |
 | `q` | salir |
+| `^c` | salir desde donde sea (también con una operación en curso) |
 
 **Buscar**
 
@@ -167,17 +168,33 @@ varios), y el diálogo lista cada nombre con su peso antes de pedirlo.
 
 ## Limitaciones conocidas
 
-**Una operación larga no se puede cancelar.** Mover un árbol grande entre
-volúmenes distintos, o un borrado permanente de una carpeta enorme, muestra
-una barra de progreso (`Modal::Progress`), pero ninguna tecla la interrumpe:
-a diferencia del cálculo de pesos o de la búsqueda recursiva —que sí tienen
-un punto de cancelación interno—, `fs::ops` no tiene ninguno. Queda fuera de
-esta pasada de pulido a propósito: interrumpir a medias un borrado o una
-copia entre discos puede dejar un árbol a medio escribir, que es un
-resultado peor que esperar a que termine, y hacerlo bien exige un canal de
-cancelación por lote, una semántica clara para lo que ya se alcanzó a hacer,
-y una tecla nueva en el modal de progreso — el tamaño de una tarea propia,
-no el de un retoque.
+**Una operación larga no se puede cancelar, pero de la aplicación siempre se
+puede salir.** Mover un árbol grande entre volúmenes distintos, o un borrado
+permanente de una carpeta enorme, muestra una barra de progreso
+(`Modal::Progress`) que ninguna tecla interrumpe: a diferencia del cálculo de
+pesos o de la búsqueda recursiva —que sí tienen un punto de cancelación
+interno—, `fs::ops` no tiene ninguno. Cancelar de verdad queda fuera de esta
+pasada de pulido a propósito: interrumpir a medias un borrado o una copia
+entre discos puede dejar un árbol a medio escribir, que es un resultado peor
+que esperar a que termine, y hacerlo bien exige un canal de cancelación por
+lote, una semántica clara para lo que ya se alcanzó a hacer, y una tecla
+nueva en el modal de progreso — el tamaño de una tarea propia, no el de un
+retoque.
+
+Lo que sí funciona con la barra puesta es **salir**: `q` y `^c` cierran la
+aplicación en cualquier momento. No es una cancelación —lo que la operación
+llevara hecho se queda hecho, y lo que le faltaba no se hace—, es la salida
+de emergencia para cuando el hilo se atasca contra un volumen de red o un
+árbol enorme. Sin ella, la única forma de recuperar la terminal era matar el
+proceso desde otra.
+
+**Cuando el disco cambia bajo los pies.** Si la carpeta que se está mirando
+desaparece —la borran desde otra terminal, se desmonta el volumen—, `fm` sube
+sola al primer ancestro que siga existiendo y lo dice en la barra de estado,
+en vez de quedarse en una columna vacía sin explicación. Y una carpeta que
+existe pero no se deja leer (sin permiso de lectura) enseña un panel con el
+motivo en la columna central, que es lo que la distingue de una carpeta
+vacía de verdad.
 
 ## Desarrollo
 

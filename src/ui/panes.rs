@@ -4,11 +4,11 @@
 //! previa— la dibuja `ui::preview::render_preview` (tarea 10).
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, List, ListItem, Padding};
+use ratatui::widgets::{Block, BorderType, List, ListItem, Padding, Paragraph, Wrap};
 
-use crate::app::{App, Mode, SEARCH_RANK_LIMIT, SearchResults};
+use crate::app::{App, Mode, SEARCH_RANK_LIMIT, SearchResults, Severity};
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::ui::preview;
@@ -112,6 +112,28 @@ fn render_current(frame: &mut Frame, area: Rect, app: &mut App) {
 
         app.list_state.select(seleccionado);
         frame.render_stateful_widget(list, area, &mut app.list_state);
+        return;
+    }
+
+    // Una carpeta que no se deja leer no es una carpeta vacía, y sin este
+    // panel se veían idénticas: misma columna en blanco, ninguna explicación
+    // (spec §11).
+    if let Some(motivo) = &app.listing_error {
+        let nombre = format::truncate_left(&format::tilde(&app.cwd), ancho_interior as usize);
+        let texto = vec![
+            Line::raw(""),
+            Line::styled(
+                format!("No se puede leer «{nombre}»"),
+                theme::severity_style(Severity::Warn),
+            ),
+            Line::raw(motivo.clone()),
+            Line::raw(""),
+            Line::styled("h · volver a la carpeta anterior", Style::new().fg(Color::DarkGray)),
+        ];
+        let aviso = Paragraph::new(texto)
+            .block(marco(format::tilde(&app.cwd), true, area.width))
+            .wrap(Wrap { trim: true });
+        frame.render_widget(aviso, area);
         return;
     }
 

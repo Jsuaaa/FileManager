@@ -42,6 +42,21 @@ const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
 /// de las primeras.
 pub const SEARCH_RANK_LIMIT: usize = 500;
 
+/// Freno mínimo entre dos re-puntuaciones de lo que va recogiendo una
+/// búsqueda recursiva. Un recorrido de 200 000 rutas entrega unos 98 lotes, y
+/// puntuar de nuevo lo acumulado tras cada uno —una `String` y una puntuación
+/// difusa por ruta, sobre un vector que no para de crecer— son millones de
+/// puntuaciones en el hilo del bucle: se gastaba en el ranker justo la
+/// fluidez que el recorrido en segundo plano compra.
+const RANK_THROTTLE: Duration = Duration::from_millis(120);
+
+/// …y como una pasada sobre 200 000 rutas puede costar bastante más que el
+/// freno mínimo, el freno de verdad es proporcional a lo que costó la última:
+/// así el ranker nunca se queda con más de una fracción del tiempo del bucle,
+/// por grande que sea el árbol. En un árbol pequeño la pasada no se nota y
+/// manda `RANK_THROTTLE`.
+const RANK_DUTY: u32 = 4;
+
 /// Cuántos nombres se enumeran en el cuerpo de un diálogo de confirmación.
 /// Más allá de esto el diálogo no cabría en la pantalla y el usuario acabaría
 /// confirmando algo cuyo final no puede leer; el resto se resume en una línea.
@@ -89,6 +104,7 @@ enum Respuesta {
     Nada,
     Cerrar,
     Confirmar,
+    Salir,
 }
 
 #[derive(Debug, Clone)]
@@ -189,11 +205,29 @@ pub struct App {
     /// `entries` puede reordenarse mientras se busca: basta con que llegue un
     /// peso con la ordenación por tamaño activa.
     search_backup: Option<(Vec<PathBuf>, Option<PathBuf>)>,
+    /// Si lo recogido por el recorrido recursivo se ha quedado por delante de
+    /// lo puntuado. Lo resuelve `on_event(Tick)`, con el freno de
+    /// `RANK_THROTTLE`; ver el comentario de esa constante.
+    rank_pending: bool,
+    /// Cuándo terminó la última re-puntuación y cuánto costó, que es lo que
+    /// decide cuándo se permite la siguiente.
+    last_rank: Option<Instant>,
+    rank_cost: Duration,
     pub icons: bool,
     /// Si es `false`, `enter()` no entrega los archivos a la aplicación por
     /// defecto del sistema. Los tests lo apagan: una suite no debe abrir
     /// ventanas en el escritorio de quien la ejecuta.
     pub open_files: bool,
+    /// Tope de rutas de una búsqueda recursiva. Es `SEARCH_PATH_LIMIT` salvo
+    /// en los tests, que lo bajan para poder ejercer el corte de verdad: un
+    /// aviso que solo se puede comprobar con 200 000 archivos en disco es un
+    /// aviso que nadie comprueba, y así fue como llegó a ser inalcanzable.
+    pub search_limit: usize,
+    /// Por qué la columna central está vacía, cuando lo está porque `cwd` no
+    /// se dejó leer: `None` si se leyó bien. Es el motivo a secas («permiso
+    /// denegado»); la frase la compone quien dibuja. Sin esto, una carpeta sin
+    /// permisos se veía exactamente igual que una carpeta vacía.
+    pub listing_error: Option<String>,
     /// Contador para animar el spinner.
     pub frame: usize,
     op: Option<std::thread::JoinHandle<()>>,
@@ -224,8 +258,13 @@ impl App {
             last_query: None,
             search: None,
             search_backup: None,
+            rank_pending: false,
+            last_rank: None,
+            rank_cost: Duration::ZERO,
             icons,
             open_files: true,
+            search_limit: SEARCH_PATH_LIMIT,
+            listing_error: None,
             frame: 0,
             op: None,
             viewport: 20,
@@ -246,47 +285,56 @@ impl App {
                 // hay que guardarlo aquí o la lista nunca lo vería crecer.
                 let antes = self.sizes.get(&path).bytes();
                 self.sizes.set(&path, state);
-                // Reordenar solo si cambió la clave de ordenación de ese path.
-                // Los avisos de progreso llegan cada 100 ms por worker y no
-                // aportan bytes (`bytes()` solo es `Some` en `Done`), así que
-                // reordenar con cada uno sería reordenar la carpeta entera
-                // decenas de veces por segundo para dejarla igual.
-                if self.opts.sort == SortKey::Size && antes != state.bytes() {
+                // Reordenar solo si cambió la clave de ordenación de ese path,
+                // y se pregunta por la caché en vez de mirar el estado que
+                // venía en el aviso: `set` puede haberlo rechazado por
+                // obsoleto (ver `sizer::guardar`), y entonces no ha cambiado
+                // nada que reordenar. Los avisos de progreso, además, llegan
+                // cada 100 ms por worker y no aportan bytes, así que reordenar
+                // con cada uno sería reordenar la carpeta entera decenas de
+                // veces por segundo para dejarla igual.
+                let despues = self.sizes.get(&path).bytes();
+                if self.opts.sort == SortKey::Size && antes != despues {
                     self.resort();
                 }
                 Flow::Continue
             }
-            AppEvent::SearchBatch { paths, done } => {
+            AppEvent::SearchBatch { paths, done, truncated } => {
                 // Solo se acumula mientras haya una búsqueda recursiva abierta:
                 // los lotes rezagados de un recorrido ya cancelado —cancelar
                 // levanta la bandera, pero el hilo aún puede tener un envío en
                 // vuelo— no deben resucitar unos resultados que ya no existen.
                 let mut recursiva = false;
-                if let Mode::Search { query, results, cursor } = &mut self.mode
+                if let Mode::Search { query, results, .. } = &mut self.mode
                     && query.is_recursive()
                 {
                     recursiva = true;
                     results.paths.extend(paths);
                     results.done |= done;
-                    results.truncated = results.paths.len() >= SEARCH_PATH_LIMIT;
-                    // Lo que llega se puntúa contra la consulta actual: el
-                    // listado crece ya ordenado por relevancia.
-                    results.ranked = search::rank_paths(
-                        &results.paths,
-                        &self.cwd,
-                        query.pattern(),
-                        SEARCH_RANK_LIMIT,
-                    );
-                    *cursor = (*cursor).min(results.ranked.len().saturating_sub(1));
+                    // Lo dice el recorrido, no la cuenta de lo que llegó: el
+                    // recorrido para *al* alcanzar el tope, así que
+                    // `paths.len()` nunca lo supera y el aviso deducido de
+                    // ahí no se encendía jamás.
+                    results.truncated |= truncated;
                 }
-                // Fuera del `if let`: `update_preview` pide `&mut self`
-                // entero, y `query`/`results`/`cursor` de arriba son
-                // préstamos de `self.mode` que tienen que haberse soltado ya.
-                // Un lote puede cambiar qué path cae bajo el cursor de
-                // resultados sin que el usuario haya tocado una tecla, así
-                // que la vista previa tiene que refrescarse también aquí, no
-                // solo cuando se mueve el cursor.
+                // Fuera del `if let`: lo de abajo pide `&mut self` entero, y
+                // `query`/`results`/`cursor` de arriba son préstamos de
+                // `self.mode` que tienen que haberse soltado ya.
                 if recursiva {
+                    // Lo recogido ya no está puntuado, pero puntuarlo aquí
+                    // —una pasada completa por lote— es lo que convertía el
+                    // recorrido en O(n²) sobre el hilo del bucle. Se anota
+                    // como pendiente y lo resuelve el `Tick` con su freno; el
+                    // último lote sí se puntúa en el acto, porque es el
+                    // resultado final y nadie va a mandar otro.
+                    self.rank_pending = true;
+                    if done {
+                        self.rerank_now();
+                    }
+                    // Un lote puede cambiar qué path cae bajo el cursor de
+                    // resultados sin que el usuario haya tocado una tecla, así
+                    // que la vista previa tiene que refrescarse también aquí,
+                    // no solo cuando se mueve el cursor.
                     self.update_preview();
                 }
                 Flow::Continue
@@ -353,8 +401,19 @@ impl App {
                         self.toast = None;
                     }
                 }
-                // Solo se recalcula si ha pasado el debounce desde la última
-                // petición: mientras el cursor se sigue moviendo, cada nueva
+                // La re-puntuación de la búsqueda recursiva: los lotes solo
+                // dejan anotado que lo recogido se adelantó a lo puntuado, y
+                // es aquí donde se pone al día —como mucho una vez por freno—,
+                // en vez de una vez por lote.
+                if self.rank_pending {
+                    let freno = RANK_THROTTLE.max(self.rank_cost * RANK_DUTY);
+                    if self.last_rank.is_none_or(|t| t.elapsed() >= freno) {
+                        self.rerank_now();
+                    }
+                }
+                // La vista previa, con la misma idea y su propio criterio:
+                // solo se recalcula si ha pasado el debounce desde la última
+                // petición. Mientras el cursor se sigue moviendo, cada nueva
                 // petición reinicia `preview_pending_since` y esta rama no se
                 // cumple, así que una ráfaga de teclas no dispara ni un solo
                 // cálculo hasta que el cursor se asienta.
@@ -374,6 +433,15 @@ impl App {
     }
 
     fn on_key(&mut self, k: KeyEvent) -> Flow {
+        // Ctrl-C sale desde donde sea, y en particular con una operación en
+        // curso: si el hilo se atasca —un volumen de red, un `remove_dir_all`
+        // sobre un árbol enorme— esta es la salida. Es segura: `self.op` es un
+        // `JoinHandle` al que nadie espera, así que el hilo se va con el
+        // proceso. Lo que no es, y el README lo dice, es una cancelación: lo
+        // que la operación llevara hecho se queda hecho.
+        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
+            return Flow::Quit;
+        }
         if matches!(self.mode, Mode::Search { .. }) {
             return self.on_key_search(k);
         }
@@ -479,9 +547,14 @@ impl App {
                 // La ayuda no decide nada: se cierra con lo que sea.
                 Modal::Help => Respuesta::Cerrar,
 
-                // Mientras el hilo trabaja no hay nada que responder, y
-                // cerrar dejaría abrir una segunda operación encima.
-                Modal::Progress { .. } => Respuesta::Nada,
+                // Mientras el hilo trabaja no hay nada que confirmar, y cerrar
+                // el diálogo dejaría abrir una segunda operación encima. Pero
+                // salir sí: una operación que no se puede cancelar no puede
+                // además secuestrar la aplicación hasta que termine.
+                Modal::Progress { .. } => match k.code {
+                    KeyCode::Char('q') => Respuesta::Salir,
+                    _ => Respuesta::Nada,
+                },
 
                 Modal::Report { lines, scroll, .. } => match k.code {
                     KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => Respuesta::Cerrar,
@@ -549,6 +622,7 @@ impl App {
             Respuesta::Nada => {}
             Respuesta::Cerrar => self.mode = Mode::Normal,
             Respuesta::Confirmar => self.confirm(),
+            Respuesta::Salir => return Flow::Quit,
         }
         Flow::Continue
     }
@@ -827,42 +901,83 @@ impl App {
             results: SearchResults::default(),
             cursor: 0,
         };
+        // Sesión nueva: el freno del ranker no debe arrastrar lo que costó la
+        // búsqueda anterior ni cuándo terminó.
+        self.rank_pending = false;
+        self.last_rank = None;
+        self.rank_cost = Duration::ZERO;
     }
 
     /// Recalcula lo que se ve tras cada cambio de la consulta.
     fn refresh_search(&mut self) {
-        let Mode::Search { query, results, cursor } = &mut self.mode else { return };
-        *cursor = 0;
-        if query.is_recursive() {
-            // En memoria y nada más: `results.paths` ya está recogido.
-            results.ranked =
-                search::rank_paths(&results.paths, &self.cwd, query.pattern(), SEARCH_RANK_LIMIT);
+        let mut recursiva = false;
+        {
+            let Mode::Search { query, results, cursor } = &mut self.mode else { return };
+            *cursor = 0;
+            if query.is_recursive() {
+                recursiva = true;
+            } else {
+                self.filtered = search::filter_local(&self.entries, query.pattern());
+                self.cursor = 0;
+                // Volver al alcance local invalida lo recogido: el recorrido
+                // que lo llenaba se corta aquí y lo dejaría a medias. `Drop`
+                // levanta la bandera de cancelación: nada de dejar un
+                // recorrido girando un disco externo que ya no le importa a
+                // nadie.
+                *results = SearchResults::default();
+            }
+        }
+        if recursiva {
+            // En memoria y nada más: `results.paths` ya está recogido. Y esta
+            // sí se puntúa en el acto, sin esperar al `Tick`: el freno es para
+            // el goteo de lotes del recorrido, que no lo pide nadie; una tecla
+            // es una consulta nueva que el usuario está mirando.
+            self.rerank_now();
             // La regla que sostiene toda la búsqueda recursiva: si el
             // recorrido ya está en marcha, escribir no vuelve a tocar el disco.
             if self.search.is_none() {
-                self.search = Some(RecursiveSearch::start(
+                self.search = Some(RecursiveSearch::start_with_limit(
                     self.cwd.clone(),
                     self.opts.show_hidden,
+                    self.search_limit,
                     self.tx.clone(),
                 ));
             }
         } else {
-            self.filtered = search::filter_local(&self.entries, query.pattern());
-            self.cursor = 0;
-            // Volver al alcance local invalida lo recogido: el recorrido que
-            // lo llenaba se corta aquí y lo dejaría a medias. `Drop` levanta la
-            // bandera de cancelación: nada de dejar un recorrido girando un
-            // disco externo que ya no le importa a nadie.
-            *results = SearchResults::default();
             self.search = None;
         }
         self.update_preview();
         self.request_visible_sizes();
     }
 
+    /// Vuelve a puntuar contra la consulta actual todo lo que lleva recogido
+    /// el recorrido recursivo. Es la pasada cara —una `String` y una
+    /// puntuación difusa por ruta—, así que quien la llama decide cuándo toca:
+    /// una tecla la pide en el acto, y el goteo de lotes pasa por el freno de
+    /// `on_event(Tick)`.
+    fn rerank_now(&mut self) {
+        let arranque = Instant::now();
+        if let Mode::Search { query, results, cursor } = &mut self.mode
+            && query.is_recursive()
+        {
+            results.ranked =
+                search::rank_paths(&results.paths, &self.cwd, query.pattern(), SEARCH_RANK_LIMIT);
+            *cursor = (*cursor).min(results.ranked.len().saturating_sub(1));
+        }
+        self.rank_pending = false;
+        self.rank_cost = arranque.elapsed();
+        self.last_rank = Some(Instant::now());
+    }
+
     /// `Enter`: el filtro local se queda puesto y la consulta se memoriza para
     /// `n` / `N`; un resultado recursivo lleva a su carpeta contenedora.
     fn accept_search(&mut self) {
+        // El `Enter` puede llegar antes de que el `Tick` resuelva una
+        // re-puntuación pendiente, y lo que se abre tiene que ser lo que elige
+        // la consulta de ahora, no lo que quedó puntuado del lote anterior.
+        if self.rank_pending {
+            self.rerank_now();
+        }
         let Mode::Search { query, results, cursor } = &self.mode else { return };
         let recursiva = query.is_recursive();
         let patron = query.pattern().to_string();
@@ -892,6 +1007,8 @@ impl App {
     fn cancel_search(&mut self) {
         self.mode = Mode::Normal;
         self.search = None;
+        // No queda nada que puntuar: los resultados se van con el modo.
+        self.rank_pending = false;
         self.restore_listing();
         self.update_preview();
         self.request_visible_sizes();
@@ -1029,17 +1146,72 @@ impl App {
         self.reload();
     }
 
+    /// El ascenso automático de la spec §11: si `cwd` ya no existe, sube al
+    /// primer ancestro que sí, y lo dice. Sin esto, una carpeta borrada desde
+    /// fuera dejaba una columna vacía, sin mensaje, y la única salida era
+    /// adivinar que había que pulsar `h`.
+    fn ascend_if_gone(&mut self) {
+        if self.cwd.is_dir() {
+            return;
+        }
+        let desaparecido = nombre_de(&self.cwd);
+        let mut cursor = self.cwd.parent().map(Path::to_path_buf);
+        while let Some(p) = cursor {
+            // El padre de una ruta relativa de un solo componente es la ruta
+            // vacía: ahí ya no hay a dónde subir (mismo caso que en `leave`).
+            if p.as_os_str().is_empty() {
+                return;
+            }
+            if p.is_dir() {
+                // Se cambia de directorio, con todo lo que eso implica: lo
+                // marcado y la consulta eran de una carpeta que ya no está, y
+                // los escaneos en vuelo tampoco valen para nada.
+                self.sizes.bump_generation();
+                self.marks.clear();
+                self.last_query = None;
+                self.cwd = p;
+                self.toast(
+                    format!("«{desaparecido}» ya no existe · se sube a {}", format::tilde(&self.cwd)),
+                    Severity::Warn,
+                );
+                return;
+            }
+            cursor = p.parent().map(Path::to_path_buf);
+        }
+    }
+
     /// Relee `cwd` y el padre, reconstruye el filtro y pide los pesos visibles.
     pub fn reload(&mut self) {
         let anterior = self.selected().map(|e| e.path.clone());
-        // Un directorio ilegible es un caso normal, no un fallo: se queda vacío.
-        self.entries = listing::read_dir(&self.cwd, &self.opts).unwrap_or_default();
+        // Spec §11: si `cwd` ha dejado de existir bajo los pies —lo borran
+        // desde otra terminal, se desmonta el volumen— se sube sola al primer
+        // ancestro que siga estando. Antes de leer, para leer ya el bueno.
+        self.ascend_if_gone();
+        // Un directorio ilegible es un caso normal, no un fallo. Pero tampoco
+        // es una carpeta vacía, y así se veía: el motivo se guarda para que la
+        // columna central lo pueda decir (spec §11).
+        let listado = listing::read_dir(&self.cwd, &self.opts);
+        self.listing_error = listado.as_ref().err().map(motivo_de);
+        self.entries = listado.unwrap_or_default();
         self.filtered = (0..self.entries.len()).collect();
+        // `read_dir` ordena sin saber de pesos —le pasa `|_| None`, porque no
+        // conoce la caché—, así que con la ordenación por peso puesta deja el
+        // listado en orden alfabético aunque los pesos ya estén calculados. Y
+        // nadie lo arreglaba después: `SizeService::request` se salta lo ya
+        // cacheado, así que tampoco llegaba un `AppEvent::Size` que disparara
+        // un reordenado. Se reordena aquí, contra la caché, en cuanto se relee.
+        // `filtered` es la identidad en este punto, así que sus índices siguen
+        // valiendo; el cursor se vuelve a anclar por path unas líneas más abajo.
+        listing::sort_entries(&mut self.entries, &self.opts, |p| self.sizes.get(p).bytes());
 
         self.parent_entries = match self.cwd.parent() {
             Some(p) => listing::read_dir(p, &self.opts).unwrap_or_default(),
             None => Vec::new(),
         };
+        // La columna del padre se ordena con el mismo criterio y la misma
+        // caché: si no, enseñaría un orden distinto del que tendrá esa misma
+        // carpeta en cuanto se entre en ella.
+        listing::sort_entries(&mut self.parent_entries, &self.opts, |p| self.sizes.get(p).bytes());
         self.parent_cursor = self
             .parent_entries
             .iter()
@@ -1162,6 +1334,18 @@ impl App {
     fn update_preview(&mut self) {
         self.preview_pending_since = Some(Instant::now());
     }
+}
+
+/// Por qué no se pudo leer un directorio, en castellano: el texto que trae
+/// `io::Error` lo escribe el sistema operativo y viene en inglés.
+fn motivo_de(err: &std::io::Error) -> String {
+    match err.kind() {
+        std::io::ErrorKind::PermissionDenied => "permiso denegado",
+        std::io::ErrorKind::NotFound => "ya no existe",
+        std::io::ErrorKind::NotADirectory => "no es una carpeta",
+        _ => "no se pudo leer",
+    }
+    .to_string()
 }
 
 /// El nombre de archivo, o la ruta entera si no lo tiene (la raíz).

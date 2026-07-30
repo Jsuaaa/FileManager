@@ -1,7 +1,6 @@
 //! Formateo de tamaños, fechas, permisos y rutas para la interfaz.
 //!
 //! TAREA 2: aquí solo están las firmas.
-#![allow(dead_code, unused_variables)]
 
 use std::path::Path;
 use std::time::SystemTime;

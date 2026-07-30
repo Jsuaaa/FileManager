@@ -241,6 +241,80 @@ fn ninguna_tecla_suelta_confirma_un_dialogo() {
     assert!(d.path().join("a.txt").exists(), "y el disco intacto");
 }
 
+/// Una operación no se puede cancelar —eso sigue siendo cierto— pero de la
+/// aplicación siempre se puede salir. Con la barra de progreso puesta, `q` y
+/// Ctrl-C eran teclas muertas: si el hilo se atascaba (un volumen de red, un
+/// `remove_dir_all` sobre un árbol enorme, un `trash::delete` que no
+/// responde) la única salida era matar el proceso desde otra terminal.
+#[test]
+fn se_puede_salir_con_una_operacion_en_curso() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_en(d.path());
+    app.mode = Mode::Modal(Modal::Progress {
+        label: "Moviendo 3 elementos…".to_string(),
+        done: 1,
+        total: 3,
+    });
+
+    assert!(matches!(app.on_event(tecla('q')), Flow::Quit), "«q» tiene que sacar de la aplicación");
+}
+
+#[test]
+fn ctrl_c_sale_con_una_operacion_en_curso() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_en(d.path());
+    app.mode = Mode::Modal(Modal::Progress {
+        label: "Moviendo 3 elementos…".to_string(),
+        done: 1,
+        total: 3,
+    });
+
+    let ctrl_c = AppEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(matches!(app.on_event(ctrl_c), Flow::Quit), "Ctrl-C tiene que sacar de la aplicación");
+}
+
+/// Y desde cualquier otro sitio: Ctrl-C es la salida de emergencia, no un
+/// atajo de la vista normal.
+#[test]
+fn ctrl_c_sale_desde_cualquier_modo() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+    let ctrl_c = || AppEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+
+    let (mut app, _rx) = app_en(d.path());
+    assert!(matches!(app.on_event(ctrl_c()), Flow::Quit), "desde la vista normal");
+
+    let (mut app, _rx) = app_en(d.path());
+    app.on_event(especial(KeyCode::Char('/')));
+    assert!(matches!(app.on_event(ctrl_c()), Flow::Quit), "desde el buscador");
+
+    let (mut app, _rx) = app_en(d.path());
+    app.on_event(tecla('d')); // diálogo de la Papelera
+    assert!(matches!(app.on_event(ctrl_c()), Flow::Quit), "desde un diálogo");
+    assert!(d.path().join("a.txt").exists(), "salir no ejecuta la acción pendiente");
+}
+
+/// El contrapunto de `q` en la barra de progreso: en un diálogo que espera
+/// una respuesta, `q` sigue sin significar nada (ya lo vigila
+/// `ninguna_tecla_suelta_confirma_un_dialogo`), y `esc` sigue sin cerrar la
+/// barra de progreso —cerrarla dejaría abrir una segunda operación encima—.
+#[test]
+fn escape_no_cierra_la_barra_de_progreso() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_en(d.path());
+    app.mode = Mode::Modal(Modal::Progress {
+        label: "Moviendo 3 elementos…".to_string(),
+        done: 1,
+        total: 3,
+    });
+
+    assert!(matches!(app.on_event(especial(KeyCode::Esc)), Flow::Continue));
+    assert!(
+        matches!(app.mode, Mode::Modal(Modal::Progress { .. })),
+        "la barra sigue puesta: no hay nada que cancelar todavía"
+    );
+}
+
 // --- Cortar y pegar ---------------------------------------------------------
 
 #[test]

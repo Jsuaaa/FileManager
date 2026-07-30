@@ -1,7 +1,6 @@
 //! Colores, estilos e iconos.
 //!
 //! TAREA 5: aquí solo están las constantes y las firmas.
-#![allow(dead_code, unused_variables)]
 
 use ratatui::style::{Color, Modifier, Style};
 
