@@ -112,7 +112,7 @@
       "parallel": false,
       "depends_on": [],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
         "create": ["src/config.rs"],
         "modify": ["src/lib.rs", "src/app.rs", "src/event.rs", "src/fs/search.rs", "src/fs/sizer.rs", "src/ui/preview.rs", "src/ui/theme.rs", "src/ui/modal.rs", "src/ui/panes.rs", "src/main.rs"]
@@ -135,7 +135,7 @@
       "parallel": false,
       "depends_on": [1],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
         "create": ["src/app/mod.rs", "src/app/state.rs", "src/app/text.rs", "src/app/editing.rs"],
         "delete": ["src/app.rs"]
@@ -159,7 +159,7 @@
       "parallel": false,
       "depends_on": [2],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
         "create": ["src/app/keys.rs", "src/app/navigation.rs", "src/app/operations.rs", "src/app/search.rs"],
         "modify": ["src/app/mod.rs"]
@@ -183,7 +183,7 @@
       "parallel": true,
       "depends_on": [3],
       "commit": false,
-      "status": "pending",
+      "status": "done",
       "files": {
         "modify": ["src/app/mod.rs", "src/app/operations.rs", "src/app/search.rs", "src/app/navigation.rs", "src/app/text.rs", "tests/operaciones.rs", "tests/navegacion.rs", "tests/busqueda.rs"]
       },
@@ -205,7 +205,7 @@
       "parallel": true,
       "depends_on": [3],
       "commit": false,
-      "status": "pending",
+      "status": "done",
       "files": {
         "modify": ["src/ui/modal.rs", "src/ui/statusbar.rs", "src/ui/panes.rs", "src/ui/preview.rs", "tests/ui_modal.rs", "tests/ui_panes.rs", "tests/ui_statusbar.rs"]
       },
@@ -227,7 +227,7 @@
       "parallel": true,
       "depends_on": [3],
       "commit": false,
-      "status": "pending",
+      "status": "done",
       "files": {
         "modify": ["src/fs/ops.rs", "src/fs/format.rs", "src/fs/listing.rs", "src/main.rs"]
       },
@@ -251,7 +251,7 @@
       "parallel": false,
       "depends_on": [4, 5, 6],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": { "modify": ["README.md", "docs/context/README.md"] },
       "produces": "Suite verde, clippy limpio, release compilable y la documentación al día con la estructura y los textos nuevos.",
       "detalle": [
