@@ -252,9 +252,17 @@ fn una_carpeta_ilegible_dice_por_que_no_se_ve_nada() {
     fs::write(secreta.join("dentro.txt"), b"x").unwrap();
     fs::set_permissions(&secreta, fs::Permissions::from_mode(0o000)).unwrap();
 
-    // Como root no hay permiso que denegar y no habría nada que ejercer.
+    // Como root no hay permiso que denegar y no habría nada que ejercer. Se
+    // dice en voz alta: un test que se salta en silencio se lee como
+    // cobertura sin serlo.
     if fs::read_dir(&secreta).is_ok() {
         fs::set_permissions(&secreta, fs::Permissions::from_mode(0o755)).unwrap();
+        eprintln!(
+            "saltando una_carpeta_ilegible_dice_por_que_no_se_ve_nada: {:?} se \
+             deja leer con permisos 000, así que esto corre como root y no hay \
+             lectura que denegar",
+            secreta
+        );
         return;
     }
 

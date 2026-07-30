@@ -91,6 +91,34 @@ fn durante_una_operacion_en_curso_dice_que_q_sale() {
     assert!(out.contains("q salir"), "la barra tiene que decir que «q» sale: {out}");
 }
 
+/// Y la pista no puede quedarse a medio decir. Salir con una operación en
+/// curso mata el hilo en el acto: si estaba copiando entre volúmenes, en el
+/// destino queda un archivo truncado o una carpeta a medio copiar, porque la
+/// limpieza que normalmente los borra no llega a ejecutarse. Eso lo decide el
+/// usuario aquí, mirando la barra, no leyendo el README, así que la barra
+/// tiene que decirlo antes de que pulse la tecla.
+#[test]
+fn durante_una_operacion_en_curso_avisa_de_que_salir_deja_el_trabajo_a_medias() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+
+    let (tx, _rx) = unbounded();
+    let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
+    app.mode = Mode::Modal(Modal::Progress {
+        label: "Moviendo 1 elemento…".to_string(),
+        done: 0,
+        total: 0,
+    });
+
+    let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
+    t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
+    let out = texto(&t);
+    assert!(
+        out.contains("a medias"),
+        "salir no es una parada limpia y la barra tiene que avisarlo: {out}"
+    );
+}
+
 #[test]
 fn indica_cuantos_hay_marcados() {
     let d = TempDir::new().unwrap();

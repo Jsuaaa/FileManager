@@ -183,12 +183,22 @@ retoque.
 
 Lo que sí funciona con la barra puesta es **salir**: `q` y `^c` cierran la
 aplicación en cualquier momento, y la propia barra de estado lo recuerda
-(«trabajando… · q salir») porque una operación larga se parece demasiado a
-una aplicación colgada. No es una cancelación —lo que la operación llevara
-hecho se queda hecho, y lo que le faltaba no se hace—, es la salida de
+(«trabajando… · q salir (deja el trabajo a medias)») porque una operación
+larga se parece demasiado a una aplicación colgada. Es la salida de
 emergencia para cuando el hilo se atasca contra un volumen de red o un árbol
-enorme. Sin ella, la única forma de recuperar la terminal era matar el
+enorme; sin ella, la única forma de recuperar la terminal era matar el
 proceso desde otra.
+
+Ahora bien, **no es una cancelación ni una parada limpia**, y conviene saber
+qué queda detrás antes de pulsarla. Salir mata el proceso en el acto, con el
+hilo de la operación dentro: los elementos que ya se hubieran terminado están
+terminados, pero el que estuviera en curso se queda a medio hacer. En un
+movimiento entre volúmenes distintos —el único que copia byte a byte— eso
+significa que en el destino queda un archivo truncado o una carpeta a medio
+copiar, y encima sin el aviso que sí da un fallo normal: la limpieza que
+borra esa copia a medias vive en el hilo, y el hilo ya no está. El original
+no se toca —solo se borra cuando la copia ha terminado entera, así que no se
+pierde nada—, pero los restos del destino hay que borrarlos a mano.
 
 **Cuando el disco cambia bajo los pies.** Si la carpeta que se está mirando
 desaparece —la borran desde otra terminal, se desmonta el volumen—, `fm` sube

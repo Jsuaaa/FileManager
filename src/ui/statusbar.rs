@@ -34,7 +34,12 @@ pub fn render_statusbar(frame: &mut Frame, area: Rect, app: &App) {
         // Lo que sí responde es `q`, y tiene que decirlo: una operación larga
         // se ve igual que una aplicación colgada, y quien no sabe que hay una
         // tecla que contesta acaba matando el proceso desde otra terminal.
-        Mode::Modal(Modal::Progress { .. }) => "trabajando… · q salir",
+        // Pero no puede ofrecerla a secas: salir mata el hilo en el acto, no
+        // es una parada limpia. Si estaba copiando entre volúmenes, en el
+        // destino queda un archivo truncado o una carpeta a medio copiar,
+        // porque la limpieza que los borra no llega a correr. Esa decisión se
+        // toma aquí, mirando esta línea, no leyendo el README.
+        Mode::Modal(Modal::Progress { .. }) => "trabajando… · q salir (deja el trabajo a medias)",
         Mode::Modal(_) => "enter confirmar · esc cancelar",
         Mode::Normal => "j/k mover · / buscar · r renombrar · d papelera · ? ayuda",
     };

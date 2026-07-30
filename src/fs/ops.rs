@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 pub enum OpError {
     #[error("«{0}» ya existe")]
     AlreadyExists(PathBuf),
+    /// Los dos nombres son enlaces duros al mismo inodo. Se guardan los
+    /// nombres y no las rutas completas porque un renombrado ocurre siempre
+    /// dentro de la misma carpeta: el directorio, repetido dos veces, solo
+    /// alargaría un aviso que se lee en una línea de la barra de estado.
+    #[error("«{from}» y «{to}» son el mismo archivo: los dos nombres apuntan al mismo contenido")]
+    SameFile { from: String, to: String },
     #[error("no se puede mover una carpeta dentro de sí misma")]
     IntoOwnDescendant,
     #[error("«{0}» ya está en la carpeta de destino")]
@@ -23,6 +29,16 @@ pub enum OpError {
         "no se pudo copiar a «{destination}»: {cause}; en el destino queda una copia a medias que no se ha podido borrar ({cleanup}); el original sigue intacto"
     )]
     PartialCopyLeft { destination: PathBuf, cause: String, cleanup: String },
+    /// El desenlace más confuso de un movimiento entre volúmenes: la copia
+    /// terminó entera y lo que falló fue borrar el original. El resultado no
+    /// es un movimiento ni es un fallo: es una copia, y hay que decirlo,
+    /// porque de un error de `unlink` a secas nadie deduce si su archivo se
+    /// movió, se copió o se perdió. (El campo no se llama `source`: thiserror
+    /// reserva ese nombre para la causa encadenada del error.)
+    #[error(
+        "se copió «{origin}» a «{destination}» entero, pero no se pudo borrar el original ({cause}): no se ha perdido nada, queda una copia completa en cada sitio"
+    )]
+    SourceNotRemoved { origin: PathBuf, destination: PathBuf, cause: String },
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -81,6 +97,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
         .is_some_and(|(x, y)| x.dev() == y.dev() && x.ino() == y.ino())
 }
 
+/// ¿Son estos dos nombres el mismo salvo por la capitalización? Se compara en
+/// minúsculas y no con `eq_ignore_ascii_case` porque los nombres de archivo no
+/// son ASCII: «RESUMÉ.txt» y «resumé.txt» también difieren solo en el caso.
+fn differs_only_in_case(a: &str, b: &str) -> bool {
+    a != b && a.to_lowercase() == b.to_lowercase()
+}
+
 /// Nombre libre para el paso intermedio del renombrado en dos pasos. No empieza
 /// por punto a propósito: si el proceso muere entre los dos renames el archivo
 /// se queda con este nombre, y uno oculto daría la impresión de haberse
@@ -113,6 +136,18 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, OpError> {
     let same = same_file(&to, from);
     if entry_exists(&to) && !same {
         return Err(OpError::AlreadyExists(to));
+    }
+
+    // Que el destino sea este mismo inodo tiene dos causas muy distintas. Si
+    // los nombres solo se diferencian en la capitalización, es el volumen
+    // insensible el que los confunde y el renombrado en dos pasos de abajo es
+    // exactamente lo que hace falta. Si se diferencian en algo más, son dos
+    // enlaces duros: ahí POSIX define `rename` como un no-op con éxito —el
+    // segundo paso no haría nada y el temporal se quedaría en la carpeta con
+    // un nombre que nadie pidió—, y además no hay ningún renombrado que
+    // hacer, porque el archivo ya se llama así. `mv` contesta lo mismo.
+    if same && !differs_only_in_case(&old_name, new_name) {
+        return Err(OpError::SameFile { from: old_name, to: new_name.to_string() });
     }
 
     if same {
@@ -240,10 +275,20 @@ fn move_one(src: &Path, dest_dir: &Path, p: &mut Progress) -> Result<(), OpError
                 return Err(discard_partial_copy(&dst, cause));
             }
             // El origen solo se borra si la copia terminó entera.
-            if src.is_dir() {
-                std::fs::remove_dir_all(src)?;
+            let borrado = if src.is_dir() {
+                std::fs::remove_dir_all(src)
             } else {
-                std::fs::remove_file(src)?;
+                std::fs::remove_file(src)
+            };
+            if let Err(e) = borrado {
+                // Aquí no se puede deshacer nada: borrar la copia buena del
+                // destino para «dejarlo como estaba» sería tirar el único
+                // trabajo que sí salió bien. Se cuenta lo que hay.
+                return Err(OpError::SourceNotRemoved {
+                    origin: src.to_path_buf(),
+                    destination: dst,
+                    cause: e.to_string(),
+                });
             }
             Ok(())
         }
@@ -355,22 +400,34 @@ mod tests {
         sensible
     }
 
+    /// El caso que destruye datos: en un volumen sensible «foo.txt» y
+    /// «FOO.txt» son dos archivos, y renombrar el primero sobre el segundo
+    /// tiene que ser una colisión, no un paso por un temporal que borra el
+    /// segundo sin dejar rastro ni en la Papelera.
+    ///
+    /// Va marcado `#[ignore]` porque solo puede montarse en un volumen
+    /// sensible a mayúsculas, y la instalación por defecto de macOS —de donde
+    /// sale `TMPDIR`— no lo es. Antes se saltaba solo, en silencio: `cargo
+    /// test` decía `ok` y el motivo únicamente aparecía con `--nocapture`, así
+    /// que el test de la peor regresión del proyecto no se ejecutaba y nada lo
+    /// avisaba. Ignorado sale en el resumen, y quien lo pide explícitamente en
+    /// una máquina que no puede correrlo se lleva un fallo ruidoso en vez de
+    /// un `ok` vacío. La rama del «mismo archivo» sí se cubre en cualquier
+    /// máquina con enlaces duros: ver
+    /// `renombrar_un_archivo_sobre_su_enlace_duro_se_rechaza_sin_dejar_temporales`.
     #[test]
+    #[ignore = "necesita un volumen sensible a mayúsculas: formatea uno (APFS \
+                Case-sensitive), apunta ahí TMPDIR y lanza `cargo test -- --ignored`"]
     fn renombrar_no_pisa_otro_archivo_que_solo_difiere_en_mayusculas() {
-        // El caso que destruye datos: en un volumen sensible «foo.txt» y
-        // «FOO.txt» son dos archivos, y renombrar el primero sobre el segundo
-        // tiene que ser una colisión, no un paso por un temporal que borra el
-        // segundo sin dejar rastro ni en la Papelera.
         let d = TempDir::new().unwrap();
-        if !volumen_sensible_a_mayusculas(d.path()) {
-            eprintln!(
-                "saltando renombrar_no_pisa_otro_archivo_que_solo_difiere_en_mayusculas: \
-                 {:?} está en un volumen insensible a mayúsculas, donde los dos \
-                 archivos no pueden coexistir",
-                d.path()
-            );
-            return;
-        }
+        assert!(
+            volumen_sensible_a_mayusculas(d.path()),
+            "este test se ha pedido a propósito, pero {:?} está en un volumen \
+             insensible a mayúsculas, donde «foo.txt» y «FOO.txt» no pueden \
+             coexistir y no hay colisión que provocar: apunta TMPDIR a un \
+             volumen sensible a mayúsculas y vuelve a lanzarlo",
+            d.path()
+        );
 
         let minusculas = d.path().join("foo.txt");
         let mayusculas = d.path().join("FOO.txt");
@@ -389,29 +446,37 @@ mod tests {
     }
 
     #[test]
-    fn renombrar_sobre_otro_nombre_del_mismo_archivo_no_pierde_el_contenido() {
-        // Dos enlaces duros son un inodo con dos nombres: justo lo que un
-        // volumen insensible enseña como «foo» y «FOO», y la única forma
-        // portable de ejercitar esa rama. Aquí el rename directo sería un
-        // no-op (POSIX), así que hace falta el paso por un temporal; queda un
-        // solo nombre y el contenido intacto, que es lo que se pidió.
+    fn renombrar_un_archivo_sobre_su_enlace_duro_se_rechaza_sin_dejar_temporales() {
+        // Dos enlaces duros son un inodo con dos nombres, y es la única forma
+        // portable de ejercitar la rama del «mismo archivo». Aquí el
+        // renombrado en dos pasos no sirve: POSIX define `rename` como un
+        // no-op con éxito entre dos nombres del mismo inodo, así que el
+        // segundo paso decía que sí sin mover nada y el temporal se quedaba
+        // en la carpeta. Como además no hay nada que renombrar —el archivo ya
+        // se llama «b.txt»—, la respuesta correcta es rechazarlo, que es lo
+        // que contesta `mv`.
         let d = TempDir::new().unwrap();
         let uno = d.path().join("a.txt");
         let otro = d.path().join("b.txt");
         fs::write(&uno, b"un unico inodo").unwrap();
         if fs::hard_link(&uno, &otro).is_err() {
             eprintln!(
-                "saltando renombrar_sobre_otro_nombre_del_mismo_archivo_no_pierde_el_contenido: \
+                "saltando renombrar_un_archivo_sobre_su_enlace_duro_se_rechaza_sin_dejar_temporales: \
                  el volumen de {:?} no admite enlaces duros",
                 d.path()
             );
             return;
         }
 
-        let nuevo = rename(&uno, "b.txt").unwrap();
+        let err = rename(&uno, "b.txt").unwrap_err();
 
-        assert_eq!(nuevo, otro);
-        assert!(fs::symlink_metadata(&uno).is_err(), "el nombre viejo ya no debería estar");
+        assert!(matches!(err, OpError::SameFile { .. }), "se esperaba «el mismo archivo», no {err:?}");
+        let mut leidos: Vec<String> = fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        leidos.sort();
+        assert_eq!(leidos, vec!["a.txt", "b.txt"], "ni se ha tocado nada ni ha quedado un temporal");
         assert_eq!(fs::read(&otro).unwrap(), b"un unico inodo");
     }
 
@@ -642,6 +707,71 @@ mod tests {
         assert!(out[0].error.is_some(), "se esperaba que la copia fallase");
         assert!(src.exists(), "el origen no debería borrarse si la copia falló");
         assert_eq!(fs::read(&src).unwrap(), b"contenido intacto");
+    }
+
+    #[test]
+    fn si_el_original_no_se_puede_borrar_tras_copiarlo_el_error_dice_que_hay_dos_copias() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // El desenlace más confuso de un movimiento entre volúmenes: la copia
+        // termina entera y es el borrado del original el que falla. Lo que
+        // queda no es ni un movimiento ni un fallo, es una copia, y el usuario
+        // no puede adivinar de un error de `unlink` si su archivo se movió, se
+        // copió o se perdió.
+        //
+        // Dirección deliberada: lo que hay que poder bloquear con permisos es
+        // la carpeta del ORIGEN —sin permiso de escritura no se puede
+        // desenlazar lo que hay dentro, pero sí leerlo, así que la copia
+        // termina y el borrado no—, y exFAT (T9) ignora chmod en silencio; el
+        // origen va entonces en el disco interno (APFS) y el destino en T9.
+        let d1 = TempDir::new().unwrap();
+        let d2 = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+
+        if !en_volumenes_distintos(d1.path(), d2.path()) {
+            eprintln!(
+                "saltando si_el_original_no_se_puede_borrar_tras_copiarlo_el_error_dice_que_hay_dos_copias: \
+                 {:?} y {:?} están en el mismo volumen en esta máquina",
+                d1.path(),
+                d2.path()
+            );
+            return;
+        }
+
+        let bloqueada = d1.path().join("bloqueada");
+        fs::create_dir(&bloqueada).unwrap();
+        let src = bloqueada.join("origen.txt");
+        fs::write(&src, b"contenido completo").unwrap();
+
+        let dest_dir = d2.path().join("destino");
+        fs::create_dir(&dest_dir).unwrap();
+
+        let permisos_originales = fs::metadata(&bloqueada).unwrap().permissions();
+        fs::set_permissions(&bloqueada, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let out = move_items(std::slice::from_ref(&src), &dest_dir, &mut |_, _| {});
+
+        // Restaurar antes de las aserciones: si algo de abajo hace fallar el
+        // test, el TempDir todavía tiene que poder limpiarse.
+        fs::set_permissions(&bloqueada, permisos_originales).unwrap();
+
+        let err = out[0].error.clone().expect("se esperaba que el borrado del original fallase");
+        assert_eq!(
+            fs::read(dest_dir.join("origen.txt")).unwrap(),
+            b"contenido completo",
+            "la copia del destino sí terminó entera"
+        );
+        assert_eq!(fs::read(&src).unwrap(), b"contenido completo", "y el original sigue donde estaba");
+        assert!(err.contains("copió"), "el error tiene que decir que la copia se completó: {err}");
+        assert!(
+            err.contains("no se pudo borrar el original"),
+            "y que lo que falló fue borrar el original: {err}"
+        );
+        assert!(
+            err.contains("en cada sitio"),
+            "y que ahora hay una copia completa en los dos sitios: {err}"
+        );
     }
 
     #[test]
