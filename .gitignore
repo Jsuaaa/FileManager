@@ -9,3 +9,6 @@
 
 # Workspace de la skill SDD (scratch)
 .superpowers/
+
+# Worktrees de agentes
+.claude/
