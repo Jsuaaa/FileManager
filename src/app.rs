@@ -1,12 +1,14 @@
 //! Estado de la aplicación y traducción de eventos a mutaciones.
 //!
-//! El modo normal (navegar, marcar, ordenar) y el de búsqueda están completos.
-//! Los modales (tarea 14) todavía no tienen mapa de teclas: hasta que lo
-//! tengan, cualquier tecla los cierra para que la aplicación no se quede
-//! atrapada en ellos.
+//! Tres modos: normal (navegar, marcar, ordenar), búsqueda y modal. El modo
+//! modal es el que custodia las operaciones que cambian el disco: ninguna de
+//! las cuatro —renombrar, mover, Papelera y borrado permanente— llega a
+//! `fs::ops` sin que el usuario haya aceptado antes el diálogo que la
+//! describe, y `Esc` cierra cualquiera de esos diálogos sin ejecutar nada.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
@@ -15,7 +17,9 @@ use ratatui::widgets::ListState;
 
 use crate::event::AppEvent;
 use crate::fs::entry::Entry;
+use crate::fs::format;
 use crate::fs::listing::{self, ListOptions, SortKey};
+use crate::fs::ops;
 use crate::fs::search::{self, Query, RecursiveSearch, SEARCH_PATH_LIMIT};
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::{self, Preview};
@@ -38,6 +42,16 @@ const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
 /// de las primeras.
 pub const SEARCH_RANK_LIMIT: usize = 500;
 
+/// Cuántos nombres se enumeran en el cuerpo de un diálogo de confirmación.
+/// Más allá de esto el diálogo no cabría en la pantalla y el usuario acabaría
+/// confirmando algo cuyo final no puede leer; el resto se resume en una línea.
+const MAX_LISTA: usize = 12;
+
+/// Cada cuánto puede el hilo de una operación mandar un aviso de progreso.
+/// Copiar un árbol de miles de archivos reportaría uno por archivo y llenaría
+/// el canal de avisos que nadie llega a dibujar.
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     Continue,
@@ -57,6 +71,24 @@ pub enum PendingAction {
     Paste { items: Vec<PathBuf>, dest: PathBuf },
     Trash(Vec<PathBuf>),
     DeletePermanent(Vec<PathBuf>),
+}
+
+/// El trabajo que un hilo aparte va a ejecutar sobre un lote de rutas. Es lo
+/// que queda de una `PendingAction` **ya confirmada**: construir uno solo es
+/// posible desde [`App::confirm`].
+enum Job {
+    Move { dest: PathBuf },
+    Trash,
+    Delete,
+}
+
+/// Qué hacer con el modal tras procesar una tecla. Existe para separar la
+/// mutación del buffer (que necesita `&mut self.mode`) de la reacción (que
+/// necesita `&mut self` entero).
+enum Respuesta {
+    Nada,
+    Cerrar,
+    Confirmar,
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +191,7 @@ pub struct App {
     pub open_files: bool,
     /// Contador para animar el spinner.
     pub frame: usize,
+    op: Option<std::thread::JoinHandle<()>>,
     /// Filas visibles de la columna central.
     pub viewport: usize,
     pub tx: Sender<AppEvent>,
@@ -189,6 +222,7 @@ impl App {
             icons,
             open_files: true,
             frame: 0,
+            op: None,
             viewport: 20,
             tx,
         };
@@ -240,8 +274,60 @@ impl App {
                 }
                 Flow::Continue
             }
-            // TAREA 14: el progreso y el informe de las operaciones de archivo.
-            AppEvent::OpProgress { .. } | AppEvent::OpDone { .. } => Flow::Continue,
+            AppEvent::OpProgress { done, total } => {
+                // Un aviso rezagado de una operación ya terminada no debe
+                // reabrir la barra: solo se hace caso si sigue en pantalla.
+                if let Mode::Modal(Modal::Progress { done: d, total: t, .. }) = &mut self.mode {
+                    *d = done;
+                    *t = total;
+                }
+                Flow::Continue
+            }
+            AppEvent::OpDone { outcomes, label } => {
+                self.op = None;
+                let fallos: Vec<String> = outcomes
+                    .iter()
+                    .filter_map(|o| {
+                        o.error.as_ref().map(|e| format!("{}: {e}", nombre_de(&o.path)))
+                    })
+                    .collect();
+
+                // Los pesos cacheados de lo tocado —y los de `cwd`, que los
+                // contiene— dejan de valer: sin invalidarlos, la lista recién
+                // releída seguiría mostrando los de antes de la operación.
+                for o in &outcomes {
+                    self.sizes.invalidate(&o.path);
+                }
+                self.sizes.invalidate(&self.cwd);
+                // Lo marcado ya no está donde estaba (o no está).
+                self.marks.clear();
+                self.reload();
+
+                let hechos = outcomes.len() - fallos.len();
+                let mut resumen = conteo(hechos, &label);
+                if !fallos.is_empty() {
+                    let n = fallos.len();
+                    resumen.push_str(&format!(
+                        ", {n} {}",
+                        if n == 1 { "falló" } else { "fallaron" }
+                    ));
+                }
+                let severidad = if fallos.is_empty() { Severity::Info } else { Severity::Warn };
+                self.toast(resumen, severidad);
+
+                // Un lote que solo funcionó a medias tiene que decir qué
+                // mitad: el resumen da el número, el informe da los nombres.
+                self.mode = if fallos.is_empty() {
+                    Mode::Normal
+                } else {
+                    Mode::Modal(Modal::Report {
+                        title: "No se pudo completar".to_string(),
+                        lines: fallos,
+                        scroll: 0,
+                    })
+                };
+                Flow::Continue
+            }
             AppEvent::Tick => {
                 self.frame = self.frame.wrapping_add(1);
                 if let Some(t) = &mut self.toast {
@@ -271,12 +357,8 @@ impl App {
         if matches!(self.mode, Mode::Search { .. }) {
             return self.on_key_search(k);
         }
-        if !matches!(self.mode, Mode::Normal) {
-            // TAREA 14: los modales traen su propio mapa de teclas. Hasta
-            // entonces cualquier tecla los cierra, para que `?` no deje la
-            // aplicación encerrada en la ayuda.
-            self.mode = Mode::Normal;
-            return Flow::Continue;
+        if matches!(self.mode, Mode::Modal(_)) {
+            return self.on_key_modal(k);
         }
         self.on_key_normal(k)
     }
@@ -343,9 +425,341 @@ impl App {
             KeyCode::Esc => self.marks.clear(),
             KeyCode::Char('?') => self.mode = Mode::Modal(Modal::Help),
 
+            // Las cuatro operaciones que cambian el disco. Ninguna de estas
+            // teclas ejecuta nada: todas abren un diálogo y esperan.
+            KeyCode::Char('r') => self.ask_rename(),
+            KeyCode::Char('x') => self.cut(),
+            KeyCode::Char('p') => self.ask_paste(),
+            KeyCode::Char('d') => self.ask_trash(),
+            KeyCode::Char('D') => self.ask_delete_permanent(),
+
             _ => {}
         }
         Flow::Continue
+    }
+
+    // --- Operaciones de archivo ---------------------------------------------
+    //
+    // Este bloque es el único de la aplicación que puede llegar a `fs::ops`, y
+    // solo tiene una puerta: [`App::confirm`], a la que únicamente se llega
+    // desde `on_key_modal` con un `Enter` aceptado. Las teclas de la vista
+    // normal (`r`, `x`, `p`, `d`, `D`) construyen el diálogo y paran ahí.
+
+    /// Mapa de teclas de los modales. `Esc` cierra siempre sin ejecutar nada;
+    /// `Enter` confirma, salvo en `TypeToConfirm` mientras lo escrito no
+    /// coincida exactamente con lo esperado. Cualquier otra tecla que no sea
+    /// edición de texto se ignora: un diálogo no se acepta de rebote.
+    fn on_key_modal(&mut self, k: KeyEvent) -> Flow {
+        // Ctrl y Alt quedan libres para atajos: no se escriben.
+        let escribible = !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+
+        let respuesta = {
+            let Mode::Modal(modal) = &mut self.mode else { return Flow::Continue };
+            match modal {
+                // La ayuda no decide nada: se cierra con lo que sea.
+                Modal::Help => Respuesta::Cerrar,
+
+                // Mientras el hilo trabaja no hay nada que responder, y
+                // cerrar dejaría abrir una segunda operación encima.
+                Modal::Progress { .. } => Respuesta::Nada,
+
+                Modal::Report { lines, scroll, .. } => match k.code {
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => Respuesta::Cerrar,
+                    KeyCode::Char('j') | KeyCode::Down => {
+                        let ultimo = lines.len().saturating_sub(1);
+                        let ultimo = u16::try_from(ultimo).unwrap_or(u16::MAX);
+                        *scroll = scroll.saturating_add(1).min(ultimo);
+                        Respuesta::Nada
+                    }
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        *scroll = scroll.saturating_sub(1);
+                        Respuesta::Nada
+                    }
+                    _ => Respuesta::Nada,
+                },
+
+                Modal::Confirm { .. } => match k.code {
+                    KeyCode::Esc => Respuesta::Cerrar,
+                    KeyCode::Enter => Respuesta::Confirmar,
+                    _ => Respuesta::Nada,
+                },
+
+                Modal::Input { buffer, cursor, .. } => match k.code {
+                    KeyCode::Esc => Respuesta::Cerrar,
+                    KeyCode::Enter => Respuesta::Confirmar,
+                    KeyCode::Backspace => {
+                        borrar_atras(buffer, cursor);
+                        Respuesta::Nada
+                    }
+                    KeyCode::Left => {
+                        mover_izquierda(buffer, cursor);
+                        Respuesta::Nada
+                    }
+                    KeyCode::Right => {
+                        mover_derecha(buffer, cursor);
+                        Respuesta::Nada
+                    }
+                    KeyCode::Char(c) if escribible => {
+                        insertar(buffer, cursor, c);
+                        Respuesta::Nada
+                    }
+                    _ => Respuesta::Nada,
+                },
+
+                // El borrado permanente no se confirma con una tecla: hay que
+                // escribir el nombre entero y exacto. Un `Enter` con el texto
+                // a medias, o parecido, no hace absolutamente nada.
+                Modal::TypeToConfirm { buffer, expected, .. } => match k.code {
+                    KeyCode::Esc => Respuesta::Cerrar,
+                    KeyCode::Enter if buffer == expected => Respuesta::Confirmar,
+                    KeyCode::Backspace => {
+                        buffer.pop();
+                        Respuesta::Nada
+                    }
+                    KeyCode::Char(c) if escribible => {
+                        buffer.push(c);
+                        Respuesta::Nada
+                    }
+                    _ => Respuesta::Nada,
+                },
+            }
+        };
+
+        match respuesta {
+            Respuesta::Nada => {}
+            Respuesta::Cerrar => self.mode = Mode::Normal,
+            Respuesta::Confirmar => self.confirm(),
+        }
+        Flow::Continue
+    }
+
+    /// `r`: pide el nombre nuevo. El buffer arranca con el actual y el cursor
+    /// justo antes de la extensión, que es donde se escribe casi siempre.
+    fn ask_rename(&mut self) {
+        let Some(e) = self.selected() else { return };
+        let (path, nombre) = (e.path.clone(), e.name.clone());
+        self.mode = Mode::Modal(Modal::Input {
+            title: format!("Renombrar «{nombre}»"),
+            cursor: cursor_antes_de_la_extension(&nombre),
+            buffer: nombre,
+            action: PendingAction::Rename(path),
+        });
+    }
+
+    /// `x`: guarda los objetivos en el portapapeles. No toca el disco; lo que
+    /// mueve es `p`, y solo tras confirmarlo.
+    fn cut(&mut self) {
+        let items = self.targets();
+        if items.is_empty() {
+            self.toast("No hay nada que cortar", Severity::Warn);
+            return;
+        }
+        let n = items.len();
+        self.clipboard = Some(Cut { items, origin: self.cwd.clone() });
+        self.marks.clear();
+        self.toast(format!("{} · p para pegar aquí", conteo(n, "cortados")), Severity::Info);
+    }
+
+    /// `p`: confirmación del pegado, con origen, destino y cuántos son.
+    fn ask_paste(&mut self) {
+        let Some(cut) = self.clipboard.clone() else {
+            self.toast("No hay nada cortado", Severity::Warn);
+            return;
+        };
+        if cut.origin == self.cwd {
+            // `ops::move_one` trataría esto como un éxito que no mueve nada, y
+            // el resumen diría «3 movidos» sin haber movido ninguno.
+            self.toast("El origen y el destino son la misma carpeta", Severity::Warn);
+            return;
+        }
+        let body = vec![
+            format!("Desde  {}", format::tilde(&cut.origin)),
+            format!("Hasta  {}", format::tilde(&self.cwd)),
+            String::new(),
+            conteo(cut.items.len(), "elementos"),
+        ];
+        self.mode = Mode::Modal(Modal::Confirm {
+            title: "Mover aquí".to_string(),
+            body,
+            action: PendingAction::Paste { items: cut.items, dest: self.cwd.clone() },
+            severity: Severity::Warn,
+        });
+    }
+
+    /// `d`: confirmación de la Papelera, enumerando qué se va y cuánto pesa.
+    fn ask_trash(&mut self) {
+        let items = self.targets();
+        if items.is_empty() {
+            return;
+        }
+        self.mode = Mode::Modal(Modal::Confirm {
+            title: "Mover a la Papelera".to_string(),
+            body: self.describir(&items),
+            action: PendingAction::Trash(items),
+            severity: Severity::Warn,
+        });
+    }
+
+    /// `D`: borrado permanente. Es la única operación que no acepta una tecla
+    /// como consentimiento: hay que escribir el nombre exacto del elemento, o
+    /// la palabra «borrar» cuando son varios.
+    fn ask_delete_permanent(&mut self) {
+        let items = self.targets();
+        let Some(primero) = items.first() else { return };
+        let (title, expected) = if items.len() == 1 {
+            ("Borrado PERMANENTE".to_string(), nombre_de(primero))
+        } else {
+            (
+                format!("Borrado PERMANENTE de {}", conteo(items.len(), "elementos")),
+                "borrar".to_string(),
+            )
+        };
+        self.mode = Mode::Modal(Modal::TypeToConfirm {
+            title,
+            expected,
+            buffer: String::new(),
+            action: PendingAction::DeletePermanent(items),
+        });
+    }
+
+    /// La única puerta hacia `fs::ops`. Se llega aquí exclusivamente desde
+    /// `on_key_modal`, con un `Enter` ya aceptado sobre el diálogo que
+    /// describe la acción.
+    fn confirm(&mut self) {
+        let Mode::Modal(modal) = &self.mode else { return };
+        let (action, escrito) = match modal {
+            Modal::Confirm { action, .. } => (action.clone(), None),
+            Modal::Input { action, buffer, .. } => (action.clone(), Some(buffer.clone())),
+            Modal::TypeToConfirm { action, .. } => (action.clone(), None),
+            // Progress, Report y Help no llevan acción pendiente.
+            _ => return,
+        };
+        self.mode = Mode::Normal;
+
+        match (action, escrito) {
+            // Renombrar es instantáneo: ni hilo ni barra de progreso.
+            (PendingAction::Rename(path), Some(nuevo)) => self.rename_now(&path, &nuevo),
+            // Inalcanzable: un `Rename` solo lo construye `ask_rename`, y
+            // siempre dentro de un `Input`, que sí trae texto.
+            (PendingAction::Rename(_), None) => {}
+            (PendingAction::Paste { items, dest }, _) => {
+                // Lo cortado se consume al pegarlo: dejarlo puesto invitaría a
+                // pegar otra vez unas rutas que ya no existen.
+                self.clipboard = None;
+                let n = items.len();
+                self.spawn_op(
+                    Job::Move { dest },
+                    items,
+                    format!("Moviendo {}…", conteo(n, "elementos")),
+                    "movidos",
+                );
+            }
+            (PendingAction::Trash(items), _) => {
+                let n = items.len();
+                self.spawn_op(
+                    Job::Trash,
+                    items,
+                    format!("Enviando {} a la Papelera…", conteo(n, "elementos")),
+                    "enviados a la Papelera",
+                );
+            }
+            (PendingAction::DeletePermanent(items), _) => {
+                let n = items.len();
+                self.spawn_op(
+                    Job::Delete,
+                    items,
+                    format!("Borrando {}…", conteo(n, "elementos")),
+                    "borrados",
+                );
+            }
+        }
+    }
+
+    fn rename_now(&mut self, path: &Path, nuevo: &str) {
+        match ops::rename(path, nuevo) {
+            Ok(destino) => {
+                self.sizes.invalidate(path);
+                self.sizes.invalidate(&self.cwd);
+                self.marks.remove(path);
+                self.reload();
+                if self.select_path(&destino) {
+                    self.update_preview();
+                    self.request_visible_sizes();
+                }
+                self.toast(format!("Renombrado a «{}»", nombre_de(&destino)), Severity::Info);
+            }
+            Err(err) => self.toast(format!("No se pudo renombrar: {err}"), Severity::Danger),
+        }
+    }
+
+    /// Lanza el trabajo en un hilo aparte y deja la barra de progreso puesta.
+    /// El hilo reporta por el canal (`OpProgress` / `OpDone`) y es `on_event`
+    /// quien recoge el resultado, así que la interfaz sigue respondiendo
+    /// mientras se copia un árbol grande.
+    fn spawn_op(&mut self, job: Job, items: Vec<PathBuf>, en_curso: String, participio: &str) {
+        let tx = self.tx.clone();
+        let label = participio.to_string();
+        self.mode = Mode::Modal(Modal::Progress { label: en_curso, done: 0, total: 0 });
+        self.op = Some(thread::spawn(move || {
+            let outcomes = match job {
+                Job::Move { dest } => {
+                    // `copy_tree` reporta una vez por archivo copiado: sin
+                    // este freno, mover un árbol de miles llenaría el canal de
+                    // avisos que nadie llega a dibujar. El del 100 % pasa
+                    // siempre, salvo cuando no había bytes que contar y todos
+                    // los avisos serían «0 de 0».
+                    let mut ultimo: Option<Instant> = None;
+                    let mut sink = |done: u64, total: u64| {
+                        let vencido = ultimo.is_none_or(|t| t.elapsed() >= PROGRESS_THROTTLE);
+                        if vencido || (total > 0 && done >= total) {
+                            ultimo = Some(Instant::now());
+                            let _ = tx.send(AppEvent::OpProgress { done, total });
+                        }
+                    };
+                    ops::move_items(&items, &dest, &mut sink)
+                }
+                Job::Trash => ops::trash(&items),
+                Job::Delete => ops::delete_permanent(&items),
+            };
+            let _ = tx.send(AppEvent::OpDone { outcomes, label });
+        }));
+    }
+
+    /// Una línea por elemento —nombre y peso— para el cuerpo de un diálogo:
+    /// es lo que el usuario lee mientras decide si destruye algo. La lista se
+    /// corta a `MAX_LISTA` para que el diálogo siga cabiendo en la pantalla.
+    fn describir(&self, paths: &[PathBuf]) -> Vec<String> {
+        let mut lineas: Vec<String> = paths
+            .iter()
+            .take(MAX_LISTA)
+            .map(|p| {
+                let barra = if self.es_dir(p) { "/" } else { "" };
+                format!("{}{barra}  ({})", nombre_de(p), self.peso_de(p))
+            })
+            .collect();
+        if paths.len() > MAX_LISTA {
+            lineas.push(format!("… y {} más", paths.len() - MAX_LISTA));
+        }
+        lineas
+    }
+
+    fn es_dir(&self, path: &Path) -> bool {
+        self.entries.iter().any(|e| e.path == path && e.is_dir())
+    }
+
+    /// El peso que se enseña junto al nombre en un diálogo. El de una carpeta
+    /// puede no estar calculado todavía; más vale decir «carpeta» que enseñar
+    /// el punto con el que la lista dibuja un peso pendiente.
+    fn peso_de(&self, path: &Path) -> String {
+        match self.entries.iter().find(|e| e.path == path) {
+            Some(e) if !e.is_dir() => format::size(e.len),
+            Some(_) => self
+                .sizes
+                .get(path)
+                .bytes()
+                .map_or_else(|| "carpeta".to_string(), format::size),
+            None => "?".to_string(),
+        }
     }
 
     // --- Búsqueda -----------------------------------------------------------
@@ -597,6 +1011,13 @@ impl App {
         self.request_visible_sizes();
     }
 
+    /// Espera a que termine la operación de archivo en vuelo, si la hay.
+    pub fn join_op(&mut self) {
+        if let Some(h) = self.op.take() {
+            let _ = h.join();
+        }
+    }
+
     pub fn toast(&mut self, text: impl Into<String>, severity: Severity) {
         self.toast = Some(Toast { text: text.into(), severity, frames: TOAST_FRAMES });
     }
@@ -695,6 +1116,85 @@ impl App {
     /// que llegue una petición más reciente.
     fn update_preview(&mut self) {
         self.preview_pending_since = Some(Instant::now());
+    }
+}
+
+/// El nombre de archivo, o la ruta entera si no lo tiene (la raíz).
+fn nombre_de(path: &Path) -> String {
+    match path.file_name() {
+        Some(n) => n.to_string_lossy().to_string(),
+        None => path.to_string_lossy().to_string(),
+    }
+}
+
+/// Dónde arranca el cursor al renombrar: justo antes de la extensión, porque
+/// renombrar casi siempre es cambiar el nombre y no el sufijo. Un punto en la
+/// posición 0 no cuenta —«.gitignore» es un oculto, no una extensión sin
+/// nombre—, así que ahí el cursor va al final.
+fn cursor_antes_de_la_extension(nombre: &str) -> usize {
+    match nombre.rfind('.') {
+        Some(i) if i > 0 => i,
+        _ => nombre.len(),
+    }
+}
+
+/// «1 movido» / «3 movidos». El participio llega en plural y aquí se pasa a
+/// singular quitándole la ese a su primera palabra, que es la que concuerda
+/// («enviados a la Papelera» → «enviado a la Papelera»).
+fn conteo(n: usize, plural: &str) -> String {
+    if n != 1 {
+        return format!("{n} {plural}");
+    }
+    let (primera, resto) = match plural.split_once(' ') {
+        Some((p, r)) => (p, format!(" {r}")),
+        None => (plural, String::new()),
+    };
+    format!("1 {}{resto}", primera.strip_suffix('s').unwrap_or(primera))
+}
+
+// `cursor` es un índice de BYTES dentro del buffer, y el modal parte el texto
+// por ahí para dibujarlo: si cayera en medio de un carácter multibyte,
+// `split_at` entraría en pánico y se llevaría por delante la terminal. Estas
+// tres funciones son las únicas que lo mueven, y siempre por caracteres
+// enteros.
+
+fn insertar(buffer: &mut String, cursor: &mut usize, c: char) {
+    let i = (*cursor).min(buffer.len());
+    if !buffer.is_char_boundary(i) {
+        return;
+    }
+    buffer.insert(i, c);
+    *cursor = i + c.len_utf8();
+}
+
+fn borrar_atras(buffer: &mut String, cursor: &mut usize) {
+    let i = (*cursor).min(buffer.len());
+    if !buffer.is_char_boundary(i) {
+        return;
+    }
+    let Some(anterior) = buffer[..i].chars().next_back() else { return };
+    let inicio = i - anterior.len_utf8();
+    buffer.remove(inicio);
+    *cursor = inicio;
+}
+
+fn mover_izquierda(buffer: &str, cursor: &mut usize) {
+    let i = (*cursor).min(buffer.len());
+    if !buffer.is_char_boundary(i) {
+        return;
+    }
+    if let Some(c) = buffer[..i].chars().next_back() {
+        *cursor = i - c.len_utf8();
+    }
+}
+
+fn mover_derecha(buffer: &str, cursor: &mut usize) {
+    let i = (*cursor).min(buffer.len());
+    if !buffer.is_char_boundary(i) {
+        return;
+    }
+    if let Some(c) = buffer[i..].chars().next() {
+        *cursor = i + c.len_utf8();
     }
 }
 
