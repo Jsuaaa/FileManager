@@ -1,7 +1,4 @@
 //! Una entrada de directorio ya leída: nombre, tipo y metadatos.
-//!
-//! TAREA 3: aquí solo están los tipos y las firmas; los cuerpos los rellena
-//! la tarea «Entradas de directorio, listado y ordenación».
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,4 @@
 //! Formateo de tamaños, fechas, permisos y rutas para la interfaz.
-//!
-//! TAREA 2: aquí solo están las firmas.
 
 use std::path::Path;
 use std::time::SystemTime;

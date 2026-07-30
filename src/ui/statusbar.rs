@@ -1,6 +1,4 @@
 //! Barra de estado: conteos, criterio de orden, atajos y toasts.
-//!
-//! TAREA 11: aquí solo está la firma.
 
 use unicode_width::UnicodeWidthStr;
 use ratatui::Frame;

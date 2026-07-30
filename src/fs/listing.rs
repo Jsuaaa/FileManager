@@ -1,6 +1,4 @@
 //! Lectura y ordenación del contenido de un directorio.
-//!
-//! TAREA 3: aquí solo están los tipos y las firmas.
 
 use std::cmp::Ordering;
 use std::path::Path;

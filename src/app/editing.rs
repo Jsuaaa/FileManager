@@ -3,9 +3,10 @@
 
 // `cursor` es un índice de BYTES dentro del buffer, y el modal parte el texto
 // por ahí para dibujarlo: si cayera en medio de un carácter multibyte,
-// `split_at` entraría en pánico y se llevaría por delante la terminal. Estas
-// tres funciones son las únicas que lo mueven, y siempre por caracteres
-// enteros.
+// `split_at` entraría en pánico y se llevaría por delante la terminal. Las
+// cuatro funciones de este archivo son las únicas que lo mueven —`insertar` y
+// `borrar_atras` también escriben en `*cursor`, no solo las dos de mover—, y
+// siempre por caracteres enteros.
 
 pub(super) fn insertar(buffer: &mut String, cursor: &mut usize, c: char) {
     let i = (*cursor).min(buffer.len());

@@ -1,7 +1,7 @@
 //! Las tres columnas: padre, carpeta actual y vista previa.
 //!
-//! Esta tarea (9) es dueña de las columnas padre y actual. La tercera —vista
-//! previa— la dibuja `ui::preview::render_preview` (tarea 10).
+//! Aquí se dibujan la del padre y la actual; la tercera —la vista previa— la
+//! dibuja `ui::preview::render_preview`.
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};

@@ -301,9 +301,9 @@ impl App {
     }
 }
 
-// TAREA 10: el resto del comportamiento de `App` lo cubre el test de
-// integración `tests/navegacion.rs` (tarea 8); estos son solo del debounce de
-// la vista previa, que esa suite no ejerce porque no manda `AppEvent::Tick`.
+// El resto del comportamiento de `App` lo cubre el test de integración
+// `tests/navegacion.rs`; estos son solo del debounce de la vista previa, que
+// esa suite no ejerce porque no manda `AppEvent::Tick`.
 #[cfg(test)]
 mod tests {
     use std::fs;
