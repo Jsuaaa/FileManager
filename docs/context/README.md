@@ -41,15 +41,20 @@ fm --help                  # ayuda, sin entrar en la interfaz
 Dentro, `?` abre la lista completa de atajos. El menos evidente y el que más
 merece la pena saber: **`/` filtra la carpeta actual, y un `*` al principio de
 la búsqueda la convierte en recursiva** sobre todo el subárbol. Después de él,
-los tres que más se notan son `a` (crear un archivo, o una carpeta si el nombre
-acaba en `/`, con `Tab` ciclando las extensiones frecuentes), `t` (una pestaña
-de terminal en la carpeta que se está mirando) y pasar el cursor sobre una
-imagen, que la enseña en la tercera columna.
+los que más se notan: `a` (crear un archivo, o una carpeta si el nombre acaba
+en `/`, con `Tab` ciclando las extensiones frecuentes), `A` (una carpeta y sus
+intermedias), `y` (copiar al portapapeles del sistema, como un ⌘C de Finder),
+`t` y `C` (una pestaña de terminal en la carpeta que se está mirando, la
+segunda con Claude Code arrancando dentro) y pasar el cursor sobre una imagen,
+que la enseña en la tercera columna.
 
-Dos variables de entorno gobiernan lo que depende de la terminal concreta:
-`FM_TERMINAL`, un comando con `{}` en el sitio de la carpeta que manda sobre la
-detección de `t`, y `FM_IMAGE_PROTOCOL=halfblocks`, que fuerza el dibujado de
-imágenes con medios bloques unicode. Las dos están en `fm --help`.
+Tres variables de entorno gobiernan lo que depende de la terminal concreta:
+`FM_TERMINAL`, un comando con `{}` en el sitio de la carpeta —y un `{cmd}`
+opcional en el del comando— que manda sobre la detección de `t` y `C`;
+`FM_CLAUDE`, el comando que arranca `C` (por defecto `claude`); y
+`FM_IMAGE_PROTOCOL=halfblocks`, que fuerza el dibujado de imágenes con medios
+bloques unicode. Las tres están en `fm --help`, y hay un test que exige que
+toda variable que la aplicación lea aparezca ahí.
 
 ## 3. Cómo desarrollarlo
 
@@ -80,17 +85,18 @@ proporciones de la interfaz); la paleta se queda en `ui/theme.rs`.
 
 ```
 src/
-  main.rs          160   arranque, guard de terminal, panic hook, argumentos, --help
-  lib.rs            12   expone el crate para los tests de integración
-  config.rs        169   los números que ajustan la aplicación: tiempos, topes, anchos
+  main.rs          175   arranque, guard de terminal, panic hook, argumentos, --help
+  lib.rs            13   expone el crate para los tests de integración
+  config.rs        178   los números que ajustan la aplicación: tiempos, topes, anchos
   event.rs          79   canal único: teclado + tick + mensajes de los workers
-  terminal.rs      194   abrir una pestaña de terminal: detección y comando
+  terminal.rs      363   abrir una pestaña de terminal, con o sin comando dentro
+  pasteboard.rs    141   poner archivos en el portapapeles del sistema
   app/
-    mod.rs         414   la struct App, su constructor, on_event y los toasts
-    state.rs       106   Mode, Modal, PendingAction, Toast, Cut, Flow, Severity
-    keys.rs        279   el mapa de teclas: vista normal, modales y ciclo de extensión
+    mod.rs         415   la struct App, su constructor, on_event y los toasts
+    state.rs       112   Mode, Modal, PendingAction, Toast, Cut, Flow, Severity
+    keys.rs        327   el mapa de teclas: vista normal, modales y ciclo de extensión
     navigation.rs  291   cursor, entrar y salir, releer y reordenar el listado
-    operations.rs  338   los cinco diálogos, la puerta a fs::ops y su hilo
+    operations.rs  418   los seis diálogos, la puerta a fs::ops y su hilo
     search.rs      227   teclas del buscador, filtro local y recorrido recursivo
     text.rs         52   las piezas de texto que no necesitan nada de App
     editing.rs      49   el buffer de un modal, editado por caracteres enteros
@@ -108,9 +114,16 @@ src/
     panes.rs       185   las tres columnas
     preview.rs     751   vista previa: texto, carpeta, metadatos e imagen
     statusbar.rs   120   barra inferior y toasts
-    modal.rs       312   los seis diálogos y la tabla de atajos
+    modal.rs       336   los seis diálogos y la tabla de atajos
     image.rs       236   decodificar una imagen y rasterizar un SVG
 ```
+
+`pasteboard.rs` cuelga de la raíz por lo mismo que `terminal.rs`: no es una
+operación de sistema de archivos, es cómo se le pide algo al sistema
+operativo. Y no se llama `clipboard.rs` porque `App::clipboard` ya existe y es
+otra cosa —el cortar/pegar interno, lo que llena `x` y vacía `p`—; `pasteboard`
+es como llama macOS al del sistema y la ambigüedad se evita sin renombrar
+nada.
 
 `app.rs` tenía 1503 líneas y era con diferencia el archivo más grande; ya está
 partido en `app/`, con `mod.rs` reducido a la struct `App`, su constructor y
@@ -218,6 +231,49 @@ columnas de secciones es lo que ya no puede crecer de más. Si añades un atajo,
 añade una fila: no toques espacios. El test que mide fila a fila que ninguna se
 pasa del interior del cuadro es lo que impide que vuelva a torcerse.
 
+**El portapapeles se escribe con AppKit, no con `osascript`.** Se probaron las
+tres vías antes de decidir. El `set the clipboard to POSIX file …` de
+AppleScript no sabe llevar más de un archivo: una lista de furls sale como un
+tipo opaco `dyn.…` que nadie sabe pegar. El puente ObjC de
+`osascript -l JavaScript` convierte `clearContents()` en una propiedad y muere
+con «is not a function». Queda AppKit, que además escribe exactamente lo que
+escribe un ⌘C de Finder —`public.file-url` y `NSFilenamesPboardType`, que son
+los que hacen que el pegado funcione en Chrome, Slack, Mail y Finder—. Y la
+razón que decide: por AppKit los tests pueden escribir en un pasteboard propio
+y leerlo de vuelta, así que se comprueba el efecto real y no una cadena que la
+suite se construyó a sí misma.
+
+**Y la lista de archivos se escribe dos veces, a propósito.** Lo que deja
+`writeObjects` es una promesa, y quien la cumple es el proceso que la hizo: con
+tres archivos copiados y el escritor muerto en el acto, solo uno seguía en el
+portapapeles; manteniéndolo vivo un segundo, los tres. Medido, no deducido. Por
+eso `NSFilenamesPboardType` se escribe además a mano con `setPropertyList`, que
+copia los bytes al servidor en el momento. `fm` no se muere después de copiar
+—vuelve a su bucle— pero un `y` seguido de un `q` antes de pegar no es raro ni
+perdonable. El test que lo fija necesita un proceso que muera de verdad y va
+`#[ignore]` porque escribe en el portapapeles de quien ejecute la suite: sobre
+un pasteboard con nombre propio **el defecto no se reproduce**, y una primera
+versión del test pasaba en verde sin mirar nada. Lo cazó la verificación por
+mutación, que es justo para lo que está.
+
+**Ghostty ejecuta el comando de `C` con `initial input`, no con `command`.** Su
+diccionario AppleScript ofrece las dos, y la obvia es la mala: `command:` lanza
+el programa **en lugar de** la shell, así que no hereda el `PATH` de login
+—`command:"claude"` cerró la pestaña sin ejecutar nada, porque el binario vive
+en `~/.local/bin`— ni la configuración de la shell, y al salir del programa no
+queda nada detrás. `initial input:` escribe el mismo comando **dentro de la
+shell de siempre**: mismo `PATH`, mismo prompt, y al cerrar Claude la pestaña
+sigue ahí, en la carpeta correcta. El salto de línea que lo ejecuta lo pone el
+script (`& return`) y no el argumento, que sigue siendo un dato.
+
+**`A` no necesitó ni una línea de `fs/ops.rs`.** `ops::create` ya distinguía
+archivo de carpeta por la barra final y ya creaba los intermedios; lo único que
+hacía falta era un diálogo que supiera de antemano que va a crear una carpeta.
+Que `CreateDir` sea una variante propia de `PendingAction` y no un booleano
+dentro de `Create` tiene una consecuencia buscada: el `Tab` que cicla
+extensiones sigue atado a `Create` y no aparece en el diálogo de carpeta, donde
+ofrecer `.md` no significaría nada.
+
 **`Picker::from_query_stdio()` va antes de `ratatui::init()`.** No es cuestión
 de gusto: la consulta escribe en stdout, lee la respuesta de la terminal con el
 modo crudo activado y lo desactiva al terminar. Ejecutada después de `init`,
@@ -268,20 +324,21 @@ de contar filas ajustadas: `draw_modal` los sigue contando, y hace bien.
 
 ## 7. Cobertura: qué está probado y qué no
 
-179 tests pasando y 2 ignorados: la columna suma los 181 que hay escritos. Los
+214 tests pasando y 3 ignorados: la columna suma los 217 que hay escritos. Los
 unitarios viven junto a su módulo; los de integración en `tests/`.
 
 | Suite | Tests | Cubre |
 |---|---|---|
+| `tests/operations.rs` | 41 | Que ninguna operación se ejecute sin confirmación aceptada, el ciclo de extensiones de `Tab` y las tres teclas nuevas |
+| `tests/ui_*.rs` | 27 | Layout, truncado, barrido de anchos 1..157, los seis modales, que ninguna fila del cuadro de atajos se salga del cuadro y que sus dos columnas sigan siendo columnas |
 | `fs::ops` (inline) | 24 | Crear archivos, carpetas y caminos intermedios, renombrado, colisiones, capitalización, movimientos entre volúmenes reales, borrado |
-| `tests/operations.rs` | 29 | Que ninguna operación se ejecute sin confirmación aceptada, y el ciclo de extensiones de `Tab` |
-| `tests/ui_*.rs` | 24 | Layout, truncado, barrido de anchos 1..157, los seis modales y que ninguna fila del cuadro de atajos se salga del cuadro |
+| `tests/terminal.rs` | 22 | Detección por `TERM_PROGRAM`, `FM_TERMINAL` con y sin `{}` y `{cmd}`, y que ni una carpeta ni un comando con comillas se cuelen en el AppleScript |
 | `tests/search.rs` | 19 | Regla del asterisco, recorrido único, cancelación, truncado |
-| `tests/terminal.rs` | 12 | Detección por `TERM_PROGRAM`, `FM_TERMINAL` con y sin `{}`, y que una carpeta con comillas no se cuele en el AppleScript |
 | `tests/navigation.rs` | 11 | Teclas, entrar y salir, marcas, anclaje del cursor |
+| `tests/pasteboard.rs` | 10 | Qué tipos y qué rutas se escriben, en qué orden, el descarte de lo que ya no está, y que la lista entera sobreviva al proceso que la copió |
 | `fs::sizer` (inline) | 9 | Suma, enlaces simbólicos, cancelación real, caché, carreras |
 | `ui::image` (inline) | 9 | Decodificar por contenido y no por nombre, rasterizar SVG dentro de su caja, topes, y que un `<image href>` no lea del disco |
-| Resto inline | 44 | Formateo, listado, búsqueda difusa, vista previa (texto, metadatos e imagen), tema, `--help` |
+| Resto inline | 45 | Formateo, listado, búsqueda difusa, vista previa (texto, metadatos e imagen), tema, `--help` |
 
 **Lo que NO está cubierto por tests, y conviene saberlo:**
 
@@ -301,9 +358,26 @@ unitarios viven junto a su módulo; los de integración en `tests/`.
   cuesta esos mismos 324 MB y unos siete segundos en debug, tres veces lo que
   tarda la suite entera. Verificado a mano: con el tope puesto, `load` dice que
   no en menos de medio milisegundo y sin reservar nada.
-- El `spawn` de la terminal. `detect` y `command_for` son puras y sí se
-  testean; lanzar el proceso no, y por eso existe el flag `App::spawn_terminal`,
-  apagado en los tests por el mismo motivo que `open_files`.
+- El `spawn` de la terminal. `detect`, `command_for` y `outcome_for` son puras
+  y sí se testean; lanzar el proceso no, y por eso existe el flag
+  `App::spawn_terminal`, apagado en los tests por el mismo motivo que
+  `open_files`. Lo que sí se ejercitó a mano, con el binario de la rama: `C`
+  abrió una pestaña de Ghostty en la carpeta pedida y con un proceso `claude`
+  dentro, y la pestaña se tituló «claude».
+- **`claude_command()`**, que resuelve `FM_CLAUDE`. `std::env::set_var` es
+  `unsafe` en la edición 2024 y las variables son globales a todos los hilos de
+  la suite, así que un test de esto ensuciaría a los demás. La lógica es un
+  calco de la que `detect` aplica a `FM_TERMINAL`, que sí está cubierta.
+- **Pilotar la interfaz real tecleando desde fuera.** Se intentó y no salió: el
+  `send key` de Ghostty acepta el comando —rechaza los nombres de tecla
+  inválidos— pero no entrega nada a la aplicación, y su `input text` va envuelto
+  en bracketed paste, que la TUI lee como escapes sueltos (en la rama anterior
+  eso llegó a renombrar un directorio sin querer). Lo que se hizo en su lugar:
+  las teclas se prueban mandando `AppEvent::Key` a una `App` real sobre un árbol
+  temporal, y las dos piezas que hablan con el sistema —portapapeles y
+  terminal— se ejercitaron de verdad desde un binario aparte que enlaza el
+  crate. Que quede escrito: un end-to-end que teclee sobre la TUI real sigue
+  sin existir.
 - El camino de iconos Nerd Font (`--icons`).
 
 ## 8. Limitaciones conocidas
@@ -328,14 +402,20 @@ unitarios viven junto a su módulo; los de integración en `tests/`.
   fuentes del sistema en cada arranque, y eso lo pagaría toda sesión de `fm` a
   cambio de algo que solo aparece en algunos SVG. Un `<text>` se rasteriza a
   nada; en un panel de unas 40×20 celdas tampoco se habría leído.
+- **El portapapeles es solo de macOS.** `y` habla con `NSPasteboard`; fuera de
+  ahí contesta que no hay portapapeles al que escribir. Las dependencias de
+  AppKit están declaradas por target, así que el crate sigue compilando. Lo que
+  falta para Linux no es un `#[cfg]` más: `wl-copy` y `xclip` son otra API y
+  otro modelo —en X11 el portapapeles muere con el proceso que lo llenó—.
 - **Sin auto-refresco.** Los cambios hechos desde fuera de la aplicación
   requieren `R`.
 - **Enlaces duros:** renombrar un enlace duro sobre el nombre de otro se rechaza
   como «mismo archivo», igual que hace `mv`.
-- **Sin copiar.** Crear ya está (`a`, que hace archivos y carpetas); copiar
-  sigue fuera. Con la infraestructura de modales y de cortar/pegar ya hecha, es
-  barato de añadir: `c` que llene el portapapeles sin marcar el origen para
-  borrarlo, y el `p` de siempre.
+- **Sin copiar *dentro* de la aplicación.** `y` copia al portapapeles del
+  sistema, que es otra cosa: sirve para pegar fuera, no para duplicar un
+  archivo en otra carpeta de `fm`. Eso sigue fuera y sigue siendo barato con la
+  infraestructura de modales y de cortar/pegar ya hecha: una tecla que llene
+  `App::clipboard` sin marcar el origen para borrarlo, y el `p` de siempre.
 
 ## 9. Cómo se construyó
 
@@ -363,7 +443,11 @@ aparecer:
 3. **Tests que no prueban nada.** Uno cuyo árbol de prueba nunca alcanzaba el
    punto de comprobación; otro que se saltaba a sí mismo en silencio. Los dos
    pasaban en verde y no miraban nada. Si un test importa, verifica por mutación
-   que falla cuando debe fallar.
+   que falla cuando debe fallar. La rama del portapapeles añadió un cuarto
+   ejemplar, y del tipo más engañoso: el test estaba bien escrito y comprobaba
+   lo correcto, pero **sobre un escenario donde el defecto no ocurre** —un
+   pasteboard con nombre propio en vez del general—, así que pasaba igual de
+   verde con el arreglo puesto que quitado. Solo la mutación lo delató.
 
 La rama que trajo el inglés y las tres funciones nuevas se hizo con la misma
 receta y once tareas en cuatro olas: seis traductores en paralelo, una ola de
@@ -373,12 +457,27 @@ cuerpos sin compartir ni un archivo. El andamiaje se separó a propósito de las
 tareas que lo usan: es el único trozo que toca archivos de todos, y hacerlo
 aparte es lo que permitió que la ola siguiente no colisionara.
 
+La de `y`, `C` y `A` repitió el patrón con seis tareas en cuatro olas y cuatro
+agentes en paralelo, cada uno en su worktree y con su propio
+`CARGO_TARGET_DIR`: los archivos eran disjuntos, pero todos compilan el crate
+entero y nadie debe tropezar con el archivo a medio escribir de otro. Lo que
+más rindió esta vez fue **verificar en vivo antes de escribir el plan**: las
+cuatro recetas del spec —qué API escribe el portapapeles, qué propiedad de
+Ghostty ejecuta un comando, qué tipos hay que dejar para que el pegado
+funcione— salieron de medir, no de leer documentación, y dos de ellas
+contradecían la opción obvia. Los agentes encontraron además tres cosas que el
+plan no decía: que al cuadro de atajos solo le queda una línea de margen, que
+`cargo fmt` reformatearía el repositorio entero (no forma parte del flujo) y
+que la cabecera de `app/operations.rs` llevaba una cuenta de teclas mal desde
+antes.
+
 ## 10. Qué haría a continuación
 
 Por orden de valor:
 
-1. **Copiar (`c` + `p`).** Ya está toda la infraestructura y es la ausencia que
-   más se nota al usarlo.
+1. **Copiar dentro de la aplicación (`c` + `p`).** Ya está toda la
+   infraestructura y es la ausencia que más se nota al usarlo. No lo cubre `y`,
+   que copia al portapapeles del sistema para pegar **fuera**.
 2. **Decodificar las imágenes en un hilo trabajador.** Es la limitación de las
    nuevas que más se puede llegar a sentir —187 ms sin teclado sobre una foto
    grande—, y el patrón de generación y cancelación del sizer ya está escrito y
@@ -388,6 +487,11 @@ Por orden de valor:
 4. **Auto-refresco con el crate `notify`**, para no depender de `R`.
 5. **Resaltado de sintaxis en la vista previa** con `syntect`, si compensa el
    peso de la dependencia.
+6. **Un end-to-end que teclee sobre la interfaz real.** Hoy no existe (ver §7),
+   y las dos vías de Ghostty no sirven: `send key` no entrega nada e
+   `input text` va envuelto en bracketed paste. Lo siguiente que probaría es un
+   pty propio en un test, escribiendo bytes en el descriptor.
 
 («Dividir `app.rs`» estaba aquí y ya está hecho: ver §4. «Crear carpeta»
-también: es `a`, que crea archivos y carpetas por igual.)
+también, dos veces: `a` la crea si el nombre acaba en `/`, y `A` la crea
+siempre.)

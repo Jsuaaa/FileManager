@@ -32,5 +32,21 @@ thiserror = "2.0.19"
 trash = "5.2.6"
 unicode-width = "0.2.2"
 
+# Putting a *file* on the system pasteboard is AppKit's job and there is no
+# portable crate that does it: the ones that exist handle text and images, and
+# what makes a paste work in Chrome, Slack or Finder is the file URL. Each class
+# sits behind its own feature so the build only compiles the ones actually used.
+# macOS-only on purpose: `pasteboard.rs` still compiles elsewhere and says in an
+# error that there is no pasteboard to write to.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSString",
+    "NSURL",
+    "NSArray",
+] }
+
 [dev-dependencies]
 tempfile = "3.27.0"

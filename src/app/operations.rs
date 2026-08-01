@@ -2,8 +2,15 @@
 //
 // This block is the only one in the application that can reach `fs::ops`, and
 // it has a single gate: [`App::confirm`], which is only ever reached from
-// `on_key_modal` with an accepted `Enter`. The keys of the normal view (`r`,
-// `x`, `p`, `d`, `D`) build the dialog and stop there.
+// `on_key_modal` with an accepted `Enter`. The keys of the normal view (`a`,
+// `A`, `r`, `p`, `d`, `D`) build the dialog and stop there.
+//
+// `x` and `y` are here without going through the gate, and they can be because
+// neither of them changes anything: cutting only fills `App::clipboard` —what
+// moves is `p`, already confirmed— and copying only hands the paths to the
+// system pasteboard. They live in this file for being what they are, the two
+// that read `targets()` and answer in a toast; what they do not have is
+// anything to undo.
 
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -13,6 +20,7 @@ use crate::config::{DIALOG_LIST_MAX, PROGRESS_THROTTLE};
 use crate::event::AppEvent;
 use crate::fs::format;
 use crate::fs::ops;
+use crate::pasteboard;
 
 use super::App;
 use super::state::{Cut, Modal, Mode, PendingAction, Severity};
@@ -59,6 +67,19 @@ impl App {
         });
     }
 
+    /// `A`: asks for the name of the new folder. It is `ask_create`'s twin
+    /// except in the action it leaves pending, and that difference is exactly
+    /// what it is for: `Tab` cycles extensions over a `Create` and only over a
+    /// `Create`, so the folder dialog never offers ".md".
+    pub(super) fn ask_create_dir(&mut self) {
+        self.mode = Mode::Modal(Modal::Input {
+            title: "New folder".to_string(),
+            buffer: String::new(),
+            cursor: 0,
+            action: PendingAction::CreateDir(self.cwd.clone()),
+        });
+    }
+
     /// `x`: saves the targets in the clipboard. It does not touch the disk;
     /// what moves is `p`, and only after it has been confirmed.
     pub(super) fn cut(&mut self) {
@@ -72,6 +93,41 @@ impl App {
         self.marks.clear();
         // "cut" is invariable, so only the figure changes with the count.
         self.toast(format!("{n} cut · p to paste here"), Severity::Info);
+    }
+
+    /// `y`: hands the targets to the system pasteboard, the way a ⌘C in
+    /// Finder does. It opens no dialog because it changes nothing: the paths
+    /// are read and given away, and the disk is left exactly as it was.
+    pub(super) fn copy_to_pasteboard(&mut self) {
+        let items = self.targets();
+        if items.is_empty() {
+            self.toast("Nothing to copy", Severity::Warn);
+            return;
+        }
+        // The marks are deliberately NOT cleared, and that is the difference
+        // with `cut`: cutting consumes what it took —`p` moves it, and the
+        // marks would be left pointing at paths that are no longer there—
+        // while copying consumes nothing and leaves the same selection ready
+        // for whatever is done with it next.
+        match pasteboard::copy_files(&items) {
+            Ok(n) => {
+                // The figure that goes in the toast is the one that came back,
+                // never `items.len()`: `copy_files` leaves out what is no
+                // longer on disk, and a copy that quietly dropped one would
+                // otherwise look exactly like a copy that took everything.
+                let missing = items.len().saturating_sub(n);
+                let mut summary = format!("{n} copied to the clipboard");
+                if missing > 0 {
+                    summary.push_str(&format!(", {missing} no longer on disk"));
+                }
+                let severity = if missing == 0 { Severity::Info } else { Severity::Warn };
+                self.toast(summary, severity);
+            }
+            // Not being able to copy is an inconvenience and nothing more
+            // —nothing was going to change— so it gets said and no more, which
+            // is the same treatment `t` gives a terminal that will not open.
+            Err(err) => self.toast(format!("Could not copy: {err}"), Severity::Warn),
+        }
     }
 
     /// `p`: the paste confirmation, with source, destination and how many.
@@ -184,6 +240,16 @@ impl App {
             // Unreachable: a `Create` is only built by `ask_create`, and
             // always inside an `Input`, which does carry text.
             (PendingAction::Create(_), None) => {}
+            // A folder is that same `create` with the trailing slash that asks
+            // for one. `A` exists to keep that rule out of the head of whoever
+            // is creating a folder, not to be a second way of creating things:
+            // from here on it is the very same code path.
+            (PendingAction::CreateDir(dir), Some(name)) => {
+                self.create_now(&dir, &as_folder(&name));
+            }
+            // Unreachable for the same reason as `Create`: a `CreateDir` is
+            // only built by `ask_create_dir`, and always inside an `Input`.
+            (PendingAction::CreateDir(_), None) => {}
             (PendingAction::Trash(items), _) => {
                 let n = items.len();
                 self.spawn_op(
@@ -323,6 +389,20 @@ impl App {
             let _ = h.join();
         }
     }
+}
+
+/// The name with the trailing slash that asks `ops::create` for a folder,
+/// without a second one when it is already there. The doubled slash would work
+/// —`create` trims every trailing one before splitting— but the toast echoes
+/// back the name it was handed, and `Created "docs//"` is not what anybody
+/// typed.
+///
+/// The empty name is left exactly as it is. It is refused either way, and
+/// slashing it would answer `invalid name: "/"` to someone who typed nothing
+/// at all, where the "New file" dialog answers `invalid name: ""` for the very
+/// same gesture.
+fn as_folder(name: &str) -> String {
+    if name.is_empty() || name.ends_with('/') { name.to_string() } else { format!("{name}/") }
 }
 
 /// What the cursor lands on after creating: the new entry itself, or —when it

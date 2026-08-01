@@ -8,5 +8,6 @@ pub mod app;
 pub mod config;
 pub mod event;
 pub mod fs;
+pub mod pasteboard;
 pub mod terminal;
 pub mod ui;

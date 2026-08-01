@@ -3,13 +3,13 @@
 // The only key-to-action translation in the application, with one map per
 // mode: the one for the normal view and the one for the modals. The search
 // bar's lives in `search`, next to the rest of the search. No key here
-// reaches the disk on its own: the five that touch it open a dialog and
+// reaches the disk on its own: the six that touch it open a dialog and
 // stop there.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::config::NEW_FILE_EXTENSIONS;
-use crate::terminal;
+use crate::config::{CLAUDE_COMMAND, NEW_FILE_EXTENSIONS};
+use crate::terminal::{self, Opened};
 
 use super::App;
 use super::editing::{delete_back, insert, move_left, move_right};
@@ -108,6 +108,30 @@ impl App {
                 }
             }
 
+            // The same tab with Claude Code already running in it, which is
+            // `t` plus the command that gets typed into it every day. Behind
+            // the same flag and with the same toast when it cannot be opened,
+            // and with one more thing to say: `Opened::WithoutCommand` is a
+            // tab that did open with nothing running in it —an `FM_TERMINAL`
+            // that never said where the command goes—, and keeping quiet
+            // about that leaves whoever pressed the key waiting for a session
+            // that never started.
+            KeyCode::Char('C') => {
+                if self.spawn_terminal {
+                    let opened = terminal::run_here(&self.cwd, Some(&claude_command()));
+                    match opened {
+                        Ok(Opened::Ran) => {}
+                        Ok(Opened::WithoutCommand) => self.toast(
+                            "The tab opened, but FM_TERMINAL has no {cmd}: the command did not run",
+                            Severity::Warn,
+                        ),
+                        Err(err) => {
+                            self.toast(format!("Could not open a terminal: {err}"), Severity::Warn);
+                        }
+                    }
+                }
+            }
+
             KeyCode::Char('/') => self.open_search(),
             KeyCode::Char('n') => self.jump_match(1),
             KeyCode::Char('N') => self.jump_match(-1),
@@ -124,14 +148,23 @@ impl App {
             KeyCode::Esc => self.marks.clear(),
             KeyCode::Char('?') => self.mode = Mode::Modal(Modal::Help),
 
-            // The five operations that change the disk. None of these keys
-            // runs anything: they all open a dialog and wait.
+            // The five operations that change the disk, over seven keys: `a`
+            // and `A` are two doors into the same `create` —a file and a
+            // folder— and `x` and `p` the two halves of a move. Not one of
+            // them reaches the disk here: they open a dialog and wait.
             KeyCode::Char('a') => self.ask_create(),
+            KeyCode::Char('A') => self.ask_create_dir(),
             KeyCode::Char('r') => self.ask_rename(),
             KeyCode::Char('x') => self.cut(),
             KeyCode::Char('p') => self.ask_paste(),
             KeyCode::Char('d') => self.ask_trash(),
             KeyCode::Char('D') => self.ask_delete_permanent(),
+
+            // Copying to the system pasteboard is not one of them, and that is
+            // why it opens no dialog: it reads the paths and hands them to the
+            // operating system, and everything that was on the disk before is
+            // still there afterwards.
+            KeyCode::Char('y') => self.copy_to_pasteboard(),
 
             _ => {}
         }
@@ -187,11 +220,13 @@ impl App {
                 Modal::Input { buffer, cursor, action, .. } => match k.code {
                     KeyCode::Esc => Response::Close,
                     KeyCode::Enter => Response::Confirm,
-                    // Picking the extension without leaving the dialog. Only
-                    // when something is being created: in the rename dialog
-                    // the name already has the extension its file has, and
-                    // swapping it for the next one on the list is not what
-                    // anybody was asking for by pressing Tab.
+                    // Picking the extension without leaving the dialog, and
+                    // only in the one that makes files: `Create` and nothing
+                    // else. In the rename dialog the name already carries the
+                    // extension of its file, and in the folder one there is no
+                    // extension to offer at all; swapping it for the next one
+                    // on a list is not what anybody was asking for by pressing
+                    // Tab in either of them.
                     KeyCode::Tab if matches!(action, PendingAction::Create(_)) => {
                         cycle_extension(buffer, cursor);
                         Response::Nothing
@@ -242,6 +277,19 @@ impl App {
         }
         Flow::Continue
     }
+}
+
+/// What `C` runs in the tab it opens: `FM_CLAUDE` when it says something and
+/// `CLAUDE_COMMAND` when it does not. An `FM_CLAUDE` that is there but empty
+/// —`FM_CLAUDE= fm`— is not an override, read exactly as `terminal::detect`
+/// reads an empty `FM_TERMINAL`: honouring it would open a tab with nothing to
+/// run in it, the default that did know what to run already discarded.
+fn claude_command() -> String {
+    std::env::var("FM_CLAUDE")
+        .ok()
+        .map(|command| command.trim().to_string())
+        .filter(|command| !command.is_empty())
+        .unwrap_or_else(|| CLAUDE_COMMAND.to_string())
 }
 
 /// Swaps the name's extension for the next one in `NEW_FILE_EXTENSIONS`, and
