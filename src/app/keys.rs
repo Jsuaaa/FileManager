@@ -9,11 +9,10 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{CLAUDE_COMMAND, NEW_FILE_EXTENSIONS};
-use crate::terminal::{self, Placement};
 
 use super::App;
 use super::editing::{delete_back, insert, move_left, move_right};
-use super::state::{Flow, Modal, Mode, PendingAction, Severity};
+use super::state::{Flow, Modal, Mode, PendingAction};
 
 /// What to do with the modal after processing a key. It exists to separate
 /// the buffer mutation (which needs `&mut self.mode`) from the reaction
@@ -22,6 +21,10 @@ enum Response {
     Nothing,
     Close,
     Confirm,
+    /// `Esc` over a command that is running. It is not a `Close`: what it ends
+    /// is the command, and the box comes down when the report of what it wrote
+    /// arrives.
+    Cancel,
     Quit,
 }
 
@@ -94,44 +97,21 @@ impl App {
                 self.reload();
             }
 
-            // A terminal tab on the folder of the middle column, which is the
-            // one being looked at. The flag is what keeps the suite from
-            // opening tabs on the desktop of whoever runs it, the same reason
-            // `open_files` exists. Not being able to open one is an
-            // inconvenience that gets said in a toast, never a reason to take
-            // down a file manager.
-            KeyCode::Char('t') => {
-                if self.spawn_terminal
-                    && let Err(err) = terminal::open_here(&self.cwd)
-                {
-                    self.toast(format!("Could not open a terminal: {err}"), Severity::Warn);
-                }
-            }
+            // A command run in the folder of the middle column, with its
+            // output brought back inside `fm` instead of into a terminal
+            // nobody asked to be taken to. Like the six that change the disk,
+            // the key only opens the dialog and stops there: what is typed is
+            // the action, and it only runs after an `Enter` on it.
+            KeyCode::Char('t') => self.ask_run_command(),
 
-            // The same tab with Claude Code already running in it, which is
-            // `t` plus the command that gets typed into it every day. Behind
-            // the same flag and with the same toast when it cannot be opened,
-            // and with one more thing to say: `Opened::WithoutCommand` is a
-            // tab that did open with nothing running in it —an `FM_TERMINAL`
-            // that never said where the command goes—, and keeping quiet
-            // about that leaves whoever pressed the key waiting for a session
-            // that never started.
-            KeyCode::Char('C') => {
-                if self.spawn_terminal {
-                    let opened =
-                        terminal::run_here(&self.cwd, Some(&claude_command()), Placement::Tab);
-                    match opened {
-                        Ok(opened) if !opened.ran_command => self.toast(
-                            "The tab opened, but FM_TERMINAL has no {cmd}: the command did not run",
-                            Severity::Warn,
-                        ),
-                        Ok(_) => {}
-                        Err(err) => {
-                            self.toast(format!("Could not open a terminal: {err}"), Severity::Warn);
-                        }
-                    }
-                }
-            }
+            // The terminal tab `t` used to open, now asking where it goes.
+            // Nothing is opened here either: `T` and `C` share one dialog, and
+            // the key that answers it is the one that opens the terminal.
+            KeyCode::Char('T') => self.ask_terminal("Open terminal here", None),
+
+            // That same terminal with Claude Code already running in it, which
+            // is `T` plus the command that gets typed into it every day.
+            KeyCode::Char('C') => self.ask_terminal("Claude Code here", Some(claude_command())),
 
             KeyCode::Char('/') => self.open_search(),
             KeyCode::Char('n') => self.jump_match(1),
@@ -187,10 +167,31 @@ impl App {
                 // The help decides nothing: it closes with whatever key.
                 Modal::Help => Response::Close,
 
-                // Scaffolding: nothing builds either of these two yet, so
-                // neither arm is reachable. Task 5 writes them.
-                Modal::Choice { .. } => todo!("task 5"),
-                Modal::Running { .. } => todo!("task 5"),
+                // One key, one answer: the key that picks is the key that
+                // confirms, and there is no `Enter` to press afterwards. Only
+                // the keys of its own options are taken —the dialog's, not a
+                // list written out again here— and any other one leaves it
+                // exactly as it was: a dialog is not accepted by a stray
+                // keypress, which is the rule the other five already follow.
+                Modal::Choice { options, picked, .. } => match k.code {
+                    KeyCode::Esc => Response::Close,
+                    KeyCode::Char(c) if typable && options.iter().any(|(key, _)| *key == c) => {
+                        *picked = Some(c);
+                        Response::Confirm
+                    }
+                    _ => Response::Nothing,
+                },
+
+                // While the command runs, `Esc` kills it. The box is not
+                // closed here: it stays up until the report of what the
+                // command had written arrives, which is what keeps that report
+                // from landing on top of a dialog opened in the meantime.
+                // Anything else is ignored, and Ctrl-C —handled above, from
+                // any mode— is still the way out of the application.
+                Modal::Running { .. } => match k.code {
+                    KeyCode::Esc => Response::Cancel,
+                    _ => Response::Nothing,
+                },
 
                 // While the thread is working there is nothing to confirm, and
                 // closing the dialog would allow a second operation to be
@@ -279,6 +280,7 @@ impl App {
             Response::Nothing => {}
             Response::Close => self.mode = Mode::Normal,
             Response::Confirm => self.confirm(),
+            Response::Cancel => self.cancel_command(),
             Response::Quit => return Flow::Quit,
         }
         Flow::Continue

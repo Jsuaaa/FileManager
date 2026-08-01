@@ -19,9 +19,18 @@
 //! doc comment and leaves a path inside a `TempDir` there. What ends up on the
 //! pasteboard —the types, the paths, their order— is checked in
 //! `tests/pasteboard.rs`, on a pasteboard of its own.
+//!
+//! `t` is the one key here that does run something for real, and on purpose:
+//! what it runs is a shell line, and a stubbed shell would only prove that the
+//! stub behaves like itself. It is not behind `spawn_terminal` for the same
+//! reason —an `echo` opens no window on the desktop of whoever runs the suite—
+//! and everything it writes lands inside its own `TempDir`. `T` and `C`, which
+//! do open windows, stay behind the flag: what is checked of them is the
+//! dialog, and that picking a destination with the flag off opens nothing.
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -68,6 +77,34 @@ fn complete(app: &mut App, rx: &Receiver<AppEvent>) {
     app.join_op();
     while let Ok(ev) = rx.try_recv() {
         app.on_event(ev);
+    }
+}
+
+/// Waits for the command in flight and hands the app the events its thread
+/// sent, exactly like the main loop does. It waits on the channel and not on
+/// the thread —nobody keeps that handle, because what takes the box down is
+/// the event— and it is the point where the "Running" box becomes a report:
+/// looking at the disk before it arrived would be racing a command that has
+/// not finished.
+fn complete_command(app: &mut App, rx: &Receiver<AppEvent>) {
+    // A generous ceiling, and there so that a command that never ends fails
+    // the test instead of hanging the suite with no explanation.
+    while let Ok(ev) = rx.recv_timeout(Duration::from_secs(30)) {
+        let done = matches!(ev, AppEvent::CommandDone { .. });
+        app.on_event(ev);
+        if done {
+            return;
+        }
+    }
+    panic!("the command never reported that it had finished");
+}
+
+/// The title and the lines of the report on screen, or a failure saying what
+/// was there instead.
+fn report(app: &App) -> (String, Vec<String>) {
+    match &app.mode {
+        Mode::Modal(Modal::Report { title, lines, .. }) => (title.clone(), lines.clone()),
+        other => panic!("it should have opened the report: {other:?}"),
     }
 }
 
@@ -485,41 +522,313 @@ fn a_folder_named_dot_dot_creates_nothing() {
     );
 }
 
+// --- A command here ---------------------------------------------------------
+
+/// The invariant, applied to the key that can do the most: `t` opens the
+/// dialog and stops there. A command typed into it is a command that has not
+/// run, however complete it looks, because the only thing that sends it off is
+/// the `Enter` on the dialog that is showing it.
+#[test]
+fn the_command_key_asks_first_and_runs_nothing() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    match &app.mode {
+        Mode::Modal(Modal::Input { title, buffer, cursor, action }) => {
+            assert_eq!(title, "Run command");
+            assert_eq!(buffer, "", "the buffer starts out empty: nothing is suggested");
+            assert_eq!(*cursor, 0);
+            match action {
+                PendingAction::RunCommand(dir) => assert_eq!(dir.as_path(), d.path()),
+                other => panic!("it should run in cwd: {other:?}"),
+            }
+        }
+        other => panic!("it should have opened the input modal: {other:?}"),
+    }
+
+    type_text(&mut app, "touch typed-but-not-run.txt");
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "nothing has been run yet");
+}
+
+#[test]
+fn escape_cancels_the_command_without_running_it() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    type_text(&mut app, "touch cancelled.txt");
+    app.on_event(special(KeyCode::Esc));
+
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "the folder is still empty");
+    assert!(app.toast.is_none(), "and there is nothing to say: {}", toast_text(&app));
+}
+
+/// A real command through a real shell, which is what makes this suite look at
+/// anything at all: what it wrote comes back inside `fm`, in the report, and
+/// the title says how it went.
+#[test]
+fn what_a_command_writes_comes_back_in_the_report() {
+    let d = TempDir::new().unwrap();
+    let (mut app, rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    type_text(&mut app, "echo hello from the shell");
+    app.on_event(special(KeyCode::Enter));
+    assert!(
+        matches!(app.mode, Mode::Modal(Modal::Running { .. })),
+        "while it runs there is a box saying so: {:?}",
+        app.mode
+    );
+    complete_command(&mut app, &rx);
+
+    let (title, lines) = report(&app);
+    assert_eq!(title, "Done");
+    assert_eq!(lines, vec!["hello from the shell".to_string()], "what it wrote, whole");
+    app.on_event(special(KeyCode::Esc));
+    assert!(matches!(app.mode, Mode::Normal), "and esc closes the report");
+}
+
+/// A command that fails says so where it can be read without scrolling: in the
+/// title. What it wrote —here, nothing— is no help at all, because a build
+/// that fails prints the very same errors it prints when it recovers from
+/// them.
+#[test]
+fn a_command_that_fails_says_so_in_the_title() {
+    let d = TempDir::new().unwrap();
+    let (mut app, rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    type_text(&mut app, "exit 3");
+    app.on_event(special(KeyCode::Enter));
+    complete_command(&mut app, &rx);
+
+    let (title, lines) = report(&app);
+    assert!(title.contains('3'), "the status goes in the title: {title}");
+    assert!(
+        !title.eq_ignore_ascii_case("done"),
+        "and a failure must not read like a success: {title}"
+    );
+    assert!(lines.is_empty(), "it wrote nothing, and nothing is what the box shows: {lines:?}");
+}
+
+/// The other half of the same rule: a command that went well and wrote nothing
+/// gets a toast and no box. Opening an empty modal after a `chmod +x` is
+/// noise, and a box that has to be dismissed after every command is a box
+/// nobody reads.
+#[test]
+fn a_silent_command_that_went_well_opens_no_box() {
+    let d = TempDir::new().unwrap();
+    let (mut app, rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    type_text(&mut app, "true");
+    app.on_event(special(KeyCode::Enter));
+    complete_command(&mut app, &rx);
+
+    assert!(matches!(app.mode, Mode::Normal), "no box: {:?}", app.mode);
+    assert_eq!(toast_text(&app), "Done");
+}
+
+/// An accepted dialog with nothing in it is not an order to run anything. The
+/// shell would take it —`sh -lc ''` exits 0 without a word— and the "Done"
+/// that came back would be indistinguishable from a command that really did
+/// something.
+#[test]
+fn an_empty_command_runs_nothing_and_says_so() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(matches!(app.mode, Mode::Normal), "it opens no box: {:?}", app.mode);
+    assert_eq!(toast_text(&app), "Nothing to run");
+
+    // And a line of spaces goes the same way: it is not a command either.
+    app.on_event(key('t'));
+    type_text(&mut app, "   ");
+    app.on_event(special(KeyCode::Enter));
+    assert_eq!(toast_text(&app), "Nothing to run");
+}
+
+/// Where the command runs is the folder of the middle column and not the one
+/// `fm` was started in, which is the whole point of running it from here. The
+/// file it writes is the proof, and that it turns up in the listing without
+/// pressing anything is the other half: the folder it just changed cannot be
+/// left on screen as it was before.
+#[test]
+fn the_command_runs_in_the_folder_of_the_middle_column() {
+    let d = TempDir::new().unwrap();
+    fs::create_dir(d.path().join("here")).unwrap();
+    let (mut app, rx) = app_in(d.path());
+
+    app.on_event(key('l')); // into "here"
+    assert_eq!(app.cwd, d.path().join("here"));
+
+    app.on_event(key('t'));
+    type_text(&mut app, "printf x > made-here.txt");
+    app.on_event(special(KeyCode::Enter));
+    complete_command(&mut app, &rx);
+
+    assert!(d.path().join("here/made-here.txt").is_file(), "it ran where the column is");
+    assert!(!d.path().join("made-here.txt").exists(), "and not where the process was started");
+    assert!(
+        app.entries.iter().any(|e| e.name == "made-here.txt"),
+        "and the listing is re-read: {:?}",
+        app.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>()
+    );
+}
+
+/// `Esc` over a running command kills it, which is what makes it safe not to
+/// have a time limit: a `sleep` of half a minute would otherwise hold `fm`
+/// —and this suite— for half a minute. What comes back is a report saying it
+/// was cancelled and not one saying it crashed, and that difference is the
+/// whole reason `command::collect` is handed a flag.
+#[test]
+fn escape_kills_a_command_that_is_running() {
+    let d = TempDir::new().unwrap();
+    let (mut app, rx) = app_in(d.path());
+
+    app.on_event(key('t'));
+    type_text(&mut app, "sleep 30");
+    let started = Instant::now();
+    app.on_event(special(KeyCode::Enter));
+    assert!(matches!(app.mode, Mode::Modal(Modal::Running { .. })), "{:?}", app.mode);
+
+    app.on_event(special(KeyCode::Esc));
+    assert!(
+        matches!(app.mode, Mode::Modal(Modal::Running { .. })),
+        "the box stays up until the report arrives: {:?}",
+        app.mode
+    );
+    complete_command(&mut app, &rx);
+
+    assert!(started.elapsed() < Duration::from_secs(20), "it did not wait for the sleep");
+    let (title, _) = report(&app);
+    assert_eq!(title, "Cancelled", "cancelled, not crashed");
+}
+
+/// The spinner turns on the tick, exactly like the toast counts its own frames
+/// down: that is what lets the box be drawn with nothing in hand but the modal
+/// itself.
+#[test]
+fn the_running_box_counts_its_frames_on_the_tick() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+    app.mode = Mode::Modal(Modal::Running { command: "sleep 30".to_string(), frames: 0 });
+
+    app.on_event(AppEvent::Tick);
+    app.on_event(AppEvent::Tick);
+
+    match &app.mode {
+        Mode::Modal(Modal::Running { frames, .. }) => assert_eq!(*frames, 2),
+        other => panic!("the box has to stay up: {other:?}"),
+    }
+}
+
 // --- A terminal here --------------------------------------------------------
 
-/// `t` is behind `spawn_terminal` for the same reason `l` is behind
-/// `open_files`: a suite must not open tabs on the desktop of whoever runs it.
-/// What is checked here is that with the flag off the key is inert —it neither
-/// launches anything nor complains— and that it never takes the application
-/// down. That it really opens a tab was checked by hand.
+/// `T` opens the dialog that asks where the terminal goes, and opens no
+/// terminal: the key that answers is the one that opens it. The three options
+/// are the ones the program already navigates with —`l` is right and `j` is
+/// down everywhere else in it— so there is no second vocabulary to learn.
 #[test]
-fn the_terminal_key_launches_nothing_with_the_flag_off() {
+fn the_terminal_key_asks_where_and_opens_nothing() {
     let d = TempDir::new().unwrap();
     let (mut app, _rx) = app_in(d.path());
     assert!(!app.spawn_terminal, "the suite turns it off");
 
-    assert!(matches!(app.on_event(key('t')), Flow::Continue));
+    assert!(matches!(app.on_event(shift('T')), Flow::Continue));
+    match &app.mode {
+        Mode::Modal(Modal::Choice { title, options, picked, action }) => {
+            assert_eq!(title, "Open terminal here");
+            assert_eq!(
+                options,
+                &vec![
+                    ('t', "new tab".to_string()),
+                    ('l', "split right".to_string()),
+                    ('j', "split down".to_string()),
+                ]
+            );
+            assert!(picked.is_none(), "nothing has been picked yet");
+            match action {
+                PendingAction::OpenTerminal { dir, command } => {
+                    assert_eq!(dir.as_path(), d.path());
+                    assert!(command.is_none(), "`T` runs nothing in it: {command:?}");
+                }
+                other => panic!("it should be opening a terminal: {other:?}"),
+            }
+        }
+        other => panic!("it should have opened the choice dialog: {other:?}"),
+    }
 
-    assert!(matches!(app.mode, Mode::Normal));
+    // And answering it opens nothing either, because the flag is off. That it
+    // really opens a split was checked by hand.
+    app.on_event(key('l'));
+    assert!(matches!(app.mode, Mode::Normal), "the dialog is answered and closed");
     assert!(app.toast.is_none(), "there is nothing to say: {}", toast_text(&app));
 }
 
-/// `C` is that same tab with Claude Code running in it, and it is behind the
-/// same flag for the same reason. With the flag off it is inert too: it
-/// launches nothing, says nothing, opens no dialog and changes nothing on the
-/// disk. That it really starts Claude Code was checked by hand.
+/// `C` is that same dialog with Claude Code as the command it carries. What
+/// the command says is `claude_command`'s business —`FM_CLAUDE` overrides it,
+/// and whoever runs the suite may well have— so what is checked here is that
+/// there is one and it is not empty: a `C` that opened a terminal with nothing
+/// in it would be a `T` with a different title.
 #[test]
-fn the_claude_key_launches_nothing_with_the_flag_off() {
+fn the_claude_key_asks_where_and_carries_the_command() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
     let (mut app, _rx) = app_in(d.path());
-    assert!(!app.spawn_terminal, "the suite turns it off");
 
     assert!(matches!(app.on_event(shift('C')), Flow::Continue));
+    match &app.mode {
+        Mode::Modal(Modal::Choice {
+            title,
+            action: PendingAction::OpenTerminal { command, .. },
+            ..
+        }) => {
+            assert_eq!(title, "Claude Code here");
+            assert!(
+                command.as_deref().is_some_and(|c| !c.is_empty()),
+                "it has to carry something to run: {command:?}"
+            );
+        }
+        other => panic!("it should have opened the choice dialog: {other:?}"),
+    }
 
-    assert!(matches!(app.mode, Mode::Normal), "it opens no dialog");
+    app.on_event(key('t'));
+    assert!(matches!(app.mode, Mode::Normal));
     assert!(app.toast.is_none(), "there is nothing to say: {}", toast_text(&app));
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1, "and the disk is as it was");
+}
+
+/// The same rule as `no_stray_key_confirms_a_dialog`, for the dialog that is
+/// answered with a single key: only the keys it is offering answer it. Any
+/// other one leaves it exactly as it was, because a dialog is not accepted by
+/// a stray keypress —and here a stray keypress would open a terminal—.
+#[test]
+fn no_key_outside_the_options_answers_the_choice_dialog() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('T'));
+    for c in ['y', 's', 'n', 'k', 'h', 'q', ' ', 'r', 'x', 'p', 'd', 'D', 'T'] {
+        assert!(matches!(app.on_event(key(c)), Flow::Continue), "`{c}` must not quit");
+    }
+    for k in [KeyCode::Enter, KeyCode::Backspace, KeyCode::Tab, KeyCode::Down, KeyCode::Left] {
+        app.on_event(special(k));
+    }
+    match &app.mode {
+        Mode::Modal(Modal::Choice { picked, .. }) => {
+            assert!(picked.is_none(), "and nothing has been picked: {picked:?}");
+        }
+        other => panic!("the dialog has to stay open waiting for a real answer: {other:?}"),
+    }
+
+    app.on_event(special(KeyCode::Esc));
+    assert!(matches!(app.mode, Mode::Normal), "esc does close it");
 }
 
 // --- Trash ------------------------------------------------------------------
