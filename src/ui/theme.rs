@@ -1,4 +1,4 @@
-//! Colores, estilos e iconos.
+//! Colors, styles and icons.
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -23,10 +23,10 @@ pub fn entry_style(e: &Entry, marked: bool) -> Style {
     if marked { base.bg(Color::Rgb(60, 55, 20)) } else { base }
 }
 
-/// Gris por debajo de 100 MB (lo normal, no merece atención), color por
-/// defecto de 100 MB a 1 GB (ya pesa, pero no es motivo de alarma), amarillo
-/// de 1 GB a 10 GB y rojo de ahí en adelante: así las carpetas pesadas saltan
-/// a la vista sin necesidad de ordenar.
+/// Gray below 100 MB (the usual case, not worth any attention), default color
+/// from 100 MB to 1 GB (it already weighs something, but it is no cause for
+/// alarm), yellow from 1 GB to 10 GB and red from there on: that way heavy
+/// folders jump out without having to sort.
 pub fn size_style(bytes: Option<u64>) -> Style {
     match bytes {
         Some(b) if b >= 10 * GB => Style::new().fg(Color::Red),
@@ -79,7 +79,7 @@ mod tests {
     use crate::fs::entry::EntryKind;
     use std::path::PathBuf;
 
-    fn entrada(name: &str, kind: EntryKind, executable: bool) -> Entry {
+    fn entry(name: &str, kind: EntryKind, executable: bool) -> Entry {
         Entry {
             name: name.to_string(),
             path: PathBuf::from(name),
@@ -93,55 +93,55 @@ mod tests {
     }
 
     #[test]
-    fn el_color_del_tamano_escala_con_la_magnitud() {
-        // Lo pesado tiene que saltar a la vista sin necesidad de ordenar.
+    fn the_size_color_scales_with_the_magnitude() {
+        // What is heavy has to jump out without having to sort.
         assert_eq!(size_style(Some(1024)).fg, Some(Color::DarkGray));
         assert_eq!(size_style(Some(2 * 1024 * 1024 * 1024)).fg, Some(Color::Yellow));
         assert_eq!(size_style(Some(20 * 1024 * 1024 * 1024)).fg, Some(Color::Red));
         assert_eq!(size_style(None).fg, Some(Color::DarkGray));
     }
 
-    // Finding 3: el spec pide gris por debajo de 100 MB, amarillo por encima
-    // de 1 GB y rojo por encima de 10 GB. El código no tenía banda de 100 MB:
-    // el gris llegaba hasta 1 GB. Se fija cada frontera exacta —justo debajo
-    // y justo en el corte— para que ningún futuro cambio la vuelva a mover
-    // sin que un test se entere.
+    // Finding 3: the spec asks for gray below 100 MB, yellow above 1 GB and
+    // red above 10 GB. The code had no 100 MB band: gray reached all the way
+    // to 1 GB. Every exact boundary is pinned down —just below and right on
+    // the cut— so that no future change moves it again without a test finding
+    // out.
     #[test]
-    fn el_color_del_tamano_respeta_las_fronteras_exactas_del_spec() {
+    fn the_size_color_respects_the_exact_boundaries_of_the_spec() {
         const MB: u64 = 1024 * 1024;
         const GB: u64 = 1024 * MB;
 
-        // Por debajo de 100 MB: gris.
+        // Below 100 MB: gray.
         assert_eq!(size_style(Some(100 * MB - 1)).fg, Some(Color::DarkGray));
-        // De 100 MB (inclusive) a 1 GB: ya no es gris —esa es justo la banda
-        // que faltaba— ni tampoco amarillo todavía.
+        // From 100 MB (inclusive) to 1 GB: no longer gray —that is exactly the
+        // band that was missing— and not yellow yet either.
         assert_eq!(size_style(Some(100 * MB)).fg, Some(Color::Reset));
         assert_eq!(size_style(Some(GB - 1)).fg, Some(Color::Reset));
-        // De 1 GB (inclusive) a 10 GB: amarillo.
+        // From 1 GB (inclusive) to 10 GB: yellow.
         assert_eq!(size_style(Some(GB)).fg, Some(Color::Yellow));
         assert_eq!(size_style(Some(10 * GB - 1)).fg, Some(Color::Yellow));
-        // 10 GB (inclusive) en adelante: rojo.
+        // 10 GB (inclusive) onwards: red.
         assert_eq!(size_style(Some(10 * GB)).fg, Some(Color::Red));
     }
 
     #[test]
-    fn cada_tipo_de_entrada_tiene_su_color() {
-        assert_eq!(entry_style(&entrada("src", EntryKind::Dir, false), false).fg, Some(Color::Blue));
-        assert_eq!(entry_style(&entrada("run.sh", EntryKind::File, true), false).fg, Some(Color::Green));
-        let enlace = entrada("l", EntryKind::Symlink { to_dir: false, broken: false }, false);
-        assert_eq!(entry_style(&enlace, false).fg, Some(Color::Cyan));
-        let roto = entrada("l", EntryKind::Symlink { to_dir: false, broken: true }, false);
-        assert_eq!(entry_style(&roto, false).fg, Some(Color::Red));
+    fn each_entry_kind_has_its_own_color() {
+        assert_eq!(entry_style(&entry("src", EntryKind::Dir, false), false).fg, Some(Color::Blue));
+        assert_eq!(entry_style(&entry("run.sh", EntryKind::File, true), false).fg, Some(Color::Green));
+        let link = entry("l", EntryKind::Symlink { to_dir: false, broken: false }, false);
+        assert_eq!(entry_style(&link, false).fg, Some(Color::Cyan));
+        let broken = entry("l", EntryKind::Symlink { to_dir: false, broken: true }, false);
+        assert_eq!(entry_style(&broken, false).fg, Some(Color::Red));
     }
 
     #[test]
-    fn lo_marcado_se_distingue_de_lo_no_marcado() {
-        let e = entrada("a.txt", EntryKind::File, false);
+    fn what_is_marked_is_told_apart_from_what_is_not() {
+        let e = entry("a.txt", EntryKind::File, false);
         assert_ne!(entry_style(&e, true), entry_style(&e, false));
     }
 
     #[test]
-    fn hay_diez_fotogramas_de_spinner() {
+    fn there_are_ten_spinner_frames() {
         assert_eq!(SPINNER.len(), 10);
     }
 }

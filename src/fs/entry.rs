@@ -1,4 +1,4 @@
-//! Una entrada de directorio ya leída: nombre, tipo y metadatos.
+//! A directory entry already read: name, kind and metadata.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ pub struct Entry {
     pub name: String,
     pub path: PathBuf,
     pub kind: EntryKind,
-    /// Tamaño propio; en carpetas NO es el recursivo.
+    /// Its own size; for directories this is NOT the recursive one.
     pub len: u64,
     pub modified: Option<SystemTime>,
     pub mode: u32,
@@ -26,7 +26,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn from_dir_entry(d: &std::fs::DirEntry) -> std::io::Result<Entry> {
-        // DirEntry::metadata usa semántica lstat: no sigue el enlace.
+        // DirEntry::metadata uses lstat semantics: it does not follow the link.
         let md = d.metadata()?;
         Entry::build(d.path(), md)
     }
@@ -44,7 +44,7 @@ impl Entry {
 
         let ft = md.file_type();
         let kind = if ft.is_symlink() {
-            // Resolver a dónde apunta requiere seguirlo explícitamente.
+            // Resolving where it points to requires following it explicitly.
             match std::fs::metadata(&path) {
                 Ok(target) => EntryKind::Symlink { to_dir: target.is_dir(), broken: false },
                 Err(_) => EntryKind::Symlink { to_dir: false, broken: true },
@@ -68,12 +68,12 @@ impl Entry {
         })
     }
 
-    /// `Dir`, o `Symlink { to_dir: true, .. }`.
+    /// `Dir`, or `Symlink { to_dir: true, .. }`.
     pub fn is_dir(&self) -> bool {
         matches!(self.kind, EntryKind::Dir | EntryKind::Symlink { to_dir: true, .. })
     }
 
-    /// En minúsculas, `""` si no tiene.
+    /// Lowercased, `""` when there is none.
     pub fn extension(&self) -> String {
         Path::new(&self.name)
             .extension()

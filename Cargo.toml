@@ -16,10 +16,18 @@ anyhow = "1.0.104"
 crossbeam-channel = "0.5.16"
 dirs = "6.0.0"
 ignore = "0.4.31"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 jiff = "0.2.35"
 nucleo-matcher = "0.3.1"
 open = "5.4.0"
 ratatui = "0.30.2"
+# `default-features = false` on purpose: the default set pulls in `chafa-dyn`,
+# which needs pkg-config and the system chafa library just to build.
+ratatui-image = { version = "11.0.6", default-features = false, features = ["crossterm"] }
+# Without default features resvg drops text rendering and system font loading:
+# an SVG with <text> loses that text, which at 40x20 cells would be unreadable
+# anyway, and in exchange nothing has to scan the font directories at startup.
+resvg = { version = "0.47.0", default-features = false }
 thiserror = "2.0.19"
 trash = "5.2.6"
 unicode-width = "0.2.2"

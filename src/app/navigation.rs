@@ -1,9 +1,9 @@
-// --- Navegación -------------------------------------------------------------
+// --- Navigation -------------------------------------------------------------
 //
-// Dónde está el cursor y qué se ve en la columna central: moverse, entrar y
-// salir de carpetas, releer el listado y reordenarlo. El cursor se ancla
-// siempre al path y no al índice, que es lo que le permite sobrevivir a que
-// la lista se reordene bajo él.
+// Where the cursor is and what is shown in the middle column: moving around,
+// entering and leaving folders, rereading the listing and resorting it. The
+// cursor is always anchored to the path and not to the index, which is what
+// lets it survive the list being resorted underneath it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -16,19 +16,20 @@ use crate::fs::listing;
 
 use super::App;
 use super::state::{Mode, Severity};
-use super::text::{motivo_de, nombre_de};
+use super::text::{name_of, reason_for};
 
-// El cursor, el cambio de carpeta y la relectura del listado.
+// The cursor, changing folders and rereading the listing.
 impl App {
     pub fn selected(&self) -> Option<&Entry> {
         self.filtered.get(self.cursor).and_then(|i| self.entries.get(*i))
     }
 
-    /// La ruta que hay que previsualizar. Casi siempre es `selected()`, pero
-    /// una búsqueda recursiva resalta un resultado de `results.ranked` con un
-    /// cursor propio que no toca `filtered`/`cursor`: sin este desvío, la
-    /// vista previa seguiría leyendo el listado normal —congelada en lo que
-    /// hubiera antes de abrir el buscador— mientras se navegan los resultados.
+    /// The path that has to be previewed. Almost always it is `selected()`,
+    /// but a recursive search highlights a result from `results.ranked` with a
+    /// cursor of its own that does not touch `filtered`/`cursor`: without this
+    /// detour, the preview would keep reading the normal listing —frozen on
+    /// whatever there was before opening the search— while the results are
+    /// being navigated.
     pub fn focused_path(&self) -> Option<PathBuf> {
         if let Mode::Search { query, results, cursor } = &self.mode
             && query.is_recursive()
@@ -38,7 +39,7 @@ impl App {
         self.selected().map(|e| e.path.clone())
     }
 
-    /// Marcados, o el del cursor si no hay marcas.
+    /// The marked ones, or the one under the cursor if there are no marks.
     pub fn targets(&self) -> Vec<PathBuf> {
         if self.marks.is_empty() {
             self.selected().map(|e| vec![e.path.clone()]).unwrap_or_default()
@@ -54,43 +55,45 @@ impl App {
             self.cursor = 0;
             return;
         }
-        let ultimo = (self.filtered.len() - 1) as isize;
-        let destino = (self.cursor as isize).saturating_add(delta).clamp(0, ultimo);
-        self.set_cursor(destino as usize);
+        let last = (self.filtered.len() - 1) as isize;
+        let target = (self.cursor as isize).saturating_add(delta).clamp(0, last);
+        self.set_cursor(target as usize);
     }
 
     pub fn enter(&mut self) {
         let Some(e) = self.selected() else { return };
-        let (path, nombre, es_dir) = (e.path.clone(), e.name.clone(), e.is_dir());
-        if es_dir {
-            // Las marcas las limpia `goto`: cambiar de directorio es lo único
-            // que las invalida. Abrir un archivo con la aplicación de macOS no
-            // cambia de directorio, así que la rama de abajo no las toca.
+        let (path, name, is_dir) = (e.path.clone(), e.name.clone(), e.is_dir());
+        if is_dir {
+            // The marks are cleared by `goto`: changing directory is the only
+            // thing that invalidates them. Opening a file with the macOS
+            // application does not change directory, so the branch below does
+            // not touch them.
             self.goto(path);
         } else if self.open_files
             && let Err(err) = open::that(&path)
         {
-            self.toast(format!("Could not open \"{nombre}\": {err}"), Severity::Warn);
+            self.toast(format!("Could not open \"{name}\": {err}"), Severity::Warn);
         }
     }
 
     pub fn leave(&mut self) {
-        // El padre de una ruta relativa de un solo componente (`fm .`) es la
-        // ruta vacía, que no es un directorio: sin el filtro, salir dejaría la
-        // aplicación en un listado vacío del que ya no se puede volver.
-        let padre = self.cwd.parent().filter(|p| !p.as_os_str().is_empty());
-        let Some(padre) = padre.map(PathBuf::from) else { return };
-        let desde = self.cwd.clone();
-        self.goto(padre);
-        // El cursor queda sobre la carpeta de la que se acaba de salir.
-        if self.select_path(&desde) {
+        // The parent of a single-component relative path (`fm .`) is the empty
+        // path, which is not a directory: without the filter, leaving would
+        // strand the application on an empty listing it can no longer come
+        // back from.
+        let parent = self.cwd.parent().filter(|p| !p.as_os_str().is_empty());
+        let Some(parent) = parent.map(PathBuf::from) else { return };
+        let from = self.cwd.clone();
+        self.goto(parent);
+        // The cursor lands on the folder that has just been left.
+        if self.select_path(&from) {
             self.update_preview();
             self.request_visible_sizes();
         }
     }
 
     pub fn goto(&mut self, dir: PathBuf) {
-        // Cancela los escaneos en vuelo del directorio que abandonamos.
+        // Cancels the in-flight scans of the directory we are leaving behind.
         self.sizes.bump_generation();
         self.marks.clear();
         self.last_query = None;
@@ -98,33 +101,34 @@ impl App {
         self.reload();
     }
 
-    /// El ascenso automático de la spec §11: si `cwd` ya no existe, sube al
-    /// primer ancestro que sí, y lo dice. Sin esto, una carpeta borrada desde
-    /// fuera dejaba una columna vacía, sin mensaje, y la única salida era
-    /// adivinar que había que pulsar `h`.
+    /// The automatic ascent of spec §11: if `cwd` no longer exists, it goes up
+    /// to the first ancestor that does, and says so. Without this, a folder
+    /// deleted from outside left an empty column, with no message, and the
+    /// only way out was to guess that `h` had to be pressed.
     fn ascend_if_gone(&mut self) {
         if self.cwd.is_dir() {
             return;
         }
-        let desaparecido = nombre_de(&self.cwd);
+        let gone = name_of(&self.cwd);
         let mut cursor = self.cwd.parent().map(Path::to_path_buf);
         while let Some(p) = cursor {
-            // El padre de una ruta relativa de un solo componente es la ruta
-            // vacía: ahí ya no hay a dónde subir (mismo caso que en `leave`).
+            // The parent of a single-component relative path is the empty
+            // path: there is nowhere left to go up to (same case as in
+            // `leave`).
             if p.as_os_str().is_empty() {
                 return;
             }
             if p.is_dir() {
-                // Se cambia de directorio, con todo lo que eso implica: lo
-                // marcado y la consulta eran de una carpeta que ya no está, y
-                // los escaneos en vuelo tampoco valen para nada.
+                // The directory changes, with everything that implies: the
+                // marks and the query belonged to a folder that is no longer
+                // there, and the in-flight scans are of no use either.
                 self.sizes.bump_generation();
                 self.marks.clear();
                 self.last_query = None;
                 self.cwd = p;
                 self.toast(
                     format!(
-                        "\"{desaparecido}\" no longer exists · moving up to {}",
+                        "\"{gone}\" no longer exists · moving up to {}",
                         format::tilde(&self.cwd)
                     ),
                     Severity::Warn,
@@ -135,37 +139,40 @@ impl App {
         }
     }
 
-    /// Relee `cwd` y el padre, reconstruye el filtro y pide los pesos visibles.
+    /// Rereads `cwd` and the parent, rebuilds the filter and requests the
+    /// sizes of what is visible.
     pub fn reload(&mut self) {
-        let anterior = self.selected().map(|e| e.path.clone());
-        // Spec §11: si `cwd` ha dejado de existir bajo los pies —lo borran
-        // desde otra terminal, se desmonta el volumen— se sube sola al primer
-        // ancestro que siga estando. Antes de leer, para leer ya el bueno.
+        let previous = self.selected().map(|e| e.path.clone());
+        // Spec §11: if `cwd` has stopped existing under our feet —it is
+        // deleted from another terminal, the volume is unmounted— it moves up
+        // on its own to the first ancestor still there. Before reading, so
+        // that the one read is already the right one.
         self.ascend_if_gone();
-        // Un directorio ilegible es un caso normal, no un fallo. Pero tampoco
-        // es una carpeta vacía, y así se veía: el motivo se guarda para que la
-        // columna central lo pueda decir (spec §11).
-        let listado = listing::read_dir(&self.cwd, &self.opts);
-        self.listing_error = listado.as_ref().err().map(motivo_de);
-        self.entries = listado.unwrap_or_default();
+        // An unreadable directory is a normal case, not a failure. But it is
+        // not an empty folder either, and that is how it looked: the reason is
+        // kept so that the middle column can say it (spec §11).
+        let listed = listing::read_dir(&self.cwd, &self.opts);
+        self.listing_error = listed.as_ref().err().map(reason_for);
+        self.entries = listed.unwrap_or_default();
         self.filtered = (0..self.entries.len()).collect();
-        // `read_dir` ordena sin saber de pesos —le pasa `|_| None`, porque no
-        // conoce la caché—, así que con la ordenación por peso puesta deja el
-        // listado en orden alfabético aunque los pesos ya estén calculados. Y
-        // nadie lo arreglaba después: `SizeService::request` se salta lo ya
-        // cacheado, así que tampoco llegaba un `AppEvent::Size` que disparara
-        // un reordenado. Se reordena aquí, contra la caché, en cuanto se relee.
-        // `filtered` es la identidad en este punto, así que sus índices siguen
-        // valiendo; el cursor se vuelve a anclar por path unas líneas más abajo.
+        // `read_dir` sorts without knowing about sizes —it is handed
+        // `|_| None`, because it does not know the cache—, so with sorting by
+        // size on it leaves the listing in alphabetical order even when the
+        // sizes are already computed. And nobody fixed it afterwards:
+        // `SizeService::request` skips whatever is already cached, so no
+        // `AppEvent::Size` that would trigger a resort arrived either. It is
+        // resorted here, against the cache, as soon as it is reread.
+        // `filtered` is the identity at this point, so its indices still hold;
+        // the cursor is anchored by path again a few lines below.
         listing::sort_entries(&mut self.entries, &self.opts, |p| self.sizes.get(p).bytes());
 
         self.parent_entries = match self.cwd.parent() {
             Some(p) => listing::read_dir(p, &self.opts).unwrap_or_default(),
             None => Vec::new(),
         };
-        // La columna del padre se ordena con el mismo criterio y la misma
-        // caché: si no, enseñaría un orden distinto del que tendrá esa misma
-        // carpeta en cuanto se entre en ella.
+        // The parent column is sorted by the same criterion and against the
+        // same cache: otherwise it would show an order different from the one
+        // that very folder will have as soon as it is entered.
         listing::sort_entries(&mut self.parent_entries, &self.opts, |p| self.sizes.get(p).bytes());
         self.parent_cursor = self
             .parent_entries
@@ -173,9 +180,9 @@ impl App {
             .position(|e| e.path == self.cwd)
             .unwrap_or(0);
 
-        // El cursor se ancla al path, no al índice: así reordenar por peso no
-        // lo hace saltar de elemento.
-        self.cursor = anterior
+        // The cursor is anchored to the path, not to the index: that way
+        // resorting by size does not make it jump to another item.
+        self.cursor = previous
             .and_then(|p| self.filtered.iter().position(|i| self.entries[*i].path == p))
             .unwrap_or(0);
         self.clamp_cursor();
@@ -183,40 +190,42 @@ impl App {
         self.request_visible_sizes();
     }
 
-    /// Solo se piden los pesos de lo que se ve, más un margen. Entrar en una
-    /// carpeta con quinientas subcarpetas no debe lanzar quinientos escaneos.
+    /// Only the sizes of what is on screen are requested, plus a margin.
+    /// Entering a folder with five hundred subfolders must not fire five
+    /// hundred scans.
     pub fn request_visible_sizes(&mut self) {
-        let inicio = self.cursor.saturating_sub(SIZE_MARGIN);
-        let fin = (self.cursor + self.viewport + SIZE_MARGIN).min(self.filtered.len());
-        let pendientes: Vec<PathBuf> = self.filtered[inicio.min(fin)..fin]
+        let start = self.cursor.saturating_sub(SIZE_MARGIN);
+        let end = (self.cursor + self.viewport + SIZE_MARGIN).min(self.filtered.len());
+        let pending: Vec<PathBuf> = self.filtered[start.min(end)..end]
             .iter()
             .map(|i| &self.entries[*i])
             .filter(|e| e.is_dir())
             .map(|e| e.path.clone())
             .collect();
-        self.sizes.request(&pendientes);
+        self.sizes.request(&pending);
     }
 
-    /// Reordena con el criterio actual dejando el cursor sobre el mismo
-    /// elemento: la lista se reorganiza bajo el cursor, no al revés.
+    /// Resorts with the current criterion leaving the cursor on the same item:
+    /// the list reorganizes under the cursor, not the other way round.
     pub(super) fn resort(&mut self) {
-        let anterior = self.selected().map(|e| e.path.clone());
-        // Con un filtro de búsqueda activo, `filtered` es un subconjunto: se
-        // guarda por path, porque reordenar `entries` invalida los índices, y
-        // se vuelve a tender sobre el orden nuevo. Sin él, `s` con un filtro
-        // puesto lo borraría, y basta con que llegue un peso tarde —el evento
-        // `Size` reordena— para perderlo sin haber tocado ninguna tecla.
-        let visibles: Option<HashSet<PathBuf>> =
+        let previous = self.selected().map(|e| e.path.clone());
+        // With a search filter on, `filtered` is a subset: it is saved by
+        // path, because resorting `entries` invalidates the indices, and it is
+        // laid over the new order again. Without it, `s` with a filter on
+        // would wipe it out, and it is enough for a size to arrive late —the
+        // `Size` event resorts— to lose it without a single key having been
+        // pressed.
+        let visible: Option<HashSet<PathBuf>> =
             self.filter_active().then(|| self.visible_paths().into_iter().collect());
 
         listing::sort_entries(&mut self.entries, &self.opts, |p| self.sizes.get(p).bytes());
 
-        let todos = 0..self.entries.len();
-        self.filtered = match &visibles {
-            Some(paths) => todos.filter(|i| paths.contains(&self.entries[*i].path)).collect(),
-            None => todos.collect(),
+        let all = 0..self.entries.len();
+        self.filtered = match &visible {
+            Some(paths) => all.filter(|i| paths.contains(&self.entries[*i].path)).collect(),
+            None => all.collect(),
         };
-        if let Some(p) = anterior {
+        if let Some(p) = previous {
             self.select_path(&p);
         }
         self.clamp_cursor();
@@ -224,29 +233,30 @@ impl App {
         self.request_visible_sizes();
     }
 
-    /// `true` si la columna central no es el listado completo en su orden
-    /// natural, es decir: hay un filtro de búsqueda puesto.
+    /// `true` if the middle column is not the whole listing in its natural
+    /// order, that is: there is a search filter on.
     fn filter_active(&self) -> bool {
         self.filtered.iter().copied().ne(0..self.entries.len())
     }
 
-    /// Los paths de la columna central, en el orden en que se ven. Es la
-    /// forma estable de guardarla: los índices dejan de valer en cuanto
-    /// `entries` se reordena.
+    /// The paths of the middle column, in the order they are seen in. It is
+    /// the stable way of saving it: the indices stop being valid as soon as
+    /// `entries` is resorted.
     pub(super) fn visible_paths(&self) -> Vec<PathBuf> {
         self.filtered.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.path.clone()).collect()
     }
 
-    /// Pone el cursor sobre `path` si sigue visible. Devuelve si lo encontró.
+    /// Puts the cursor on `path` if it is still visible. Returns whether it
+    /// was found.
     pub(super) fn select_path(&mut self, path: &Path) -> bool {
-        let encontrado = self
+        let found = self
             .filtered
             .iter()
             .position(|i| self.entries.get(*i).is_some_and(|e| e.path == path));
-        if let Some(i) = encontrado {
+        if let Some(i) = found {
             self.cursor = i;
         }
-        encontrado.is_some()
+        found.is_some()
     }
 
     pub(super) fn set_cursor(&mut self, i: usize) {
@@ -257,9 +267,9 @@ impl App {
     }
 
     pub(super) fn clamp_cursor(&mut self) {
-        let ultimo = self.filtered.len().saturating_sub(1);
-        if self.cursor > ultimo {
-            self.cursor = ultimo;
+        let last = self.filtered.len().saturating_sub(1);
+        if self.cursor > last {
+            self.cursor = last;
         }
     }
 
@@ -271,10 +281,10 @@ impl App {
         }
     }
 
-    /// Pide recalcular la vista previa del elemento bajo el cursor. No la
-    /// calcula al instante: solo marca el momento de la petición, y es
-    /// `on_event` quien la resuelve de verdad tras `PREVIEW_DEBOUNCE` sin
-    /// que llegue una petición más reciente.
+    /// Requests recomputing the preview of the item under the cursor. It does
+    /// not compute it right away: it only marks the moment of the request, and
+    /// it is `on_event` that really resolves it after `PREVIEW_DEBOUNCE`
+    /// without a more recent request arriving.
     pub(super) fn update_preview(&mut self) {
         self.preview_pending_since = Some(Instant::now());
     }

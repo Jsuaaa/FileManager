@@ -1,3 +1,4 @@
+pub mod image;
 pub mod modal;
 pub mod panes;
 pub mod preview;

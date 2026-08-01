@@ -1,4 +1,4 @@
-//! Lectura y ordenación del contenido de un directorio.
+//! Reading and sorting the contents of a directory.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -46,7 +46,7 @@ pub struct ListOptions {
 pub fn read_dir(path: &Path, opts: &ListOptions) -> std::io::Result<Vec<Entry>> {
     let mut out = Vec::new();
     for dirent in std::fs::read_dir(path)? {
-        // Una entrada ilegible se salta: es un caso normal, no un fallo.
+        // An unreadable entry is skipped: that is a normal case, not a failure.
         let Ok(dirent) = dirent else { continue };
         let Ok(entry) = Entry::from_dir_entry(&dirent) else { continue };
         if entry.hidden && !opts.show_hidden {
@@ -68,17 +68,17 @@ pub fn sort_entries(
     size_of: impl Fn(&Path) -> Option<u64>,
 ) {
     entries.sort_by(|a, b| {
-        // Las carpetas van siempre primero, y esto NO se invierte con `reverse`.
+        // Directories always come first, and this is NOT flipped by `reverse`.
         let by_kind = b.is_dir().cmp(&a.is_dir());
         if by_kind != Ordering::Equal {
             return by_kind;
         }
 
-        // La partición conocido/desconocido también queda exenta de `reverse`:
-        // lo que aún se está calculando se queda al final pase lo que pase,
-        // para que no salte bajo el cursor del usuario según van llegando los
-        // tamaños. `reverse` solo invierte el orden dentro de lo ya conocido;
-        // la cola de desconocidos se ordena por nombre y tampoco se invierte.
+        // The known/unknown split is exempt from `reverse` as well: whatever is
+        // still being computed stays at the end no matter what, so that it does
+        // not jump under the user's cursor as the sizes come in. `reverse` only
+        // flips the order within what is already known; the tail of unknowns is
+        // sorted by name and is not flipped either.
         if opts.sort == SortKey::Size {
             let sa = if a.is_dir() { size_of(&a.path) } else { Some(a.len) };
             let sb = if b.is_dir() { size_of(&b.path) } else { Some(b.len) };
@@ -97,7 +97,7 @@ pub fn sort_entries(
             SortKey::Name => name_cmp(&a.name, &b.name),
             SortKey::Modified => b.modified.cmp(&a.modified),
             SortKey::Kind => a.extension().cmp(&b.extension()).then_with(|| name_cmp(&a.name, &b.name)),
-            SortKey::Size => unreachable!("gestionado arriba, exento de reverse"),
+            SortKey::Size => unreachable!("handled above, exempt from reverse"),
         };
 
         if opts.reverse { ord.reverse() } else { ord }
@@ -111,33 +111,33 @@ mod tests {
     use super::*;
     use crate::fs::entry::EntryKind;
 
-    fn arbol() -> TempDir {
+    fn tree() -> TempDir {
         let d = TempDir::new().unwrap();
         fs::create_dir(d.path().join("zeta")).unwrap();
-        fs::create_dir(d.path().join("alfa")).unwrap();
-        fs::write(d.path().join("medio.txt"), vec![b'x'; 500]).unwrap();
-        fs::write(d.path().join("grande.bin"), vec![b'x'; 5000]).unwrap();
-        fs::write(d.path().join(".oculto"), b"x").unwrap();
+        fs::create_dir(d.path().join("alpha")).unwrap();
+        fs::write(d.path().join("medium.txt"), vec![b'x'; 500]).unwrap();
+        fs::write(d.path().join("big.bin"), vec![b'x'; 5000]).unwrap();
+        fs::write(d.path().join(".hidden"), b"x").unwrap();
         fs::write(d.path().join("._sidecar"), b"x").unwrap();
         fs::write(d.path().join(".DS_Store"), b"x").unwrap();
         d
     }
 
-    fn nombres(v: &[Entry]) -> Vec<&str> {
+    fn names(v: &[Entry]) -> Vec<&str> {
         v.iter().map(|e| e.name.as_str()).collect()
     }
 
     #[test]
-    fn oculta_los_puntos_y_el_ruido_de_macos_por_defecto() {
-        let d = arbol();
+    fn hides_dotfiles_and_macos_noise_by_default() {
+        let d = tree();
         let opts = ListOptions::default();
         let v = read_dir(d.path(), &opts).unwrap();
-        assert_eq!(nombres(&v), vec!["alfa", "zeta", "grande.bin", "medio.txt"]);
+        assert_eq!(names(&v), vec!["alpha", "zeta", "big.bin", "medium.txt"]);
     }
 
     #[test]
-    fn muestra_los_ocultos_cuando_se_pide() {
-        let d = arbol();
+    fn shows_the_hidden_ones_when_asked() {
+        let d = tree();
         let opts = ListOptions { show_hidden: true, ..Default::default() };
         let v = read_dir(d.path(), &opts).unwrap();
         assert!(v.iter().any(|e| e.name == ".DS_Store"));
@@ -146,44 +146,45 @@ mod tests {
     }
 
     #[test]
-    fn las_carpetas_van_primero_incluso_al_invertir() {
-        let d = arbol();
+    fn directories_come_first_even_when_reversed() {
+        let d = tree();
         let opts = ListOptions { reverse: true, ..Default::default() };
         let v = read_dir(d.path(), &opts).unwrap();
         assert!(v[0].is_dir() && v[1].is_dir());
-        assert_eq!(nombres(&v), vec!["zeta", "alfa", "medio.txt", "grande.bin"]);
+        assert_eq!(names(&v), vec!["zeta", "alpha", "medium.txt", "big.bin"]);
     }
 
     #[test]
-    fn ordena_por_peso_dejando_al_final_lo_que_aun_no_se_ha_calculado() {
-        let d = arbol();
+    fn sorts_by_size_leaving_at_the_end_what_is_not_computed_yet() {
+        let d = tree();
         let opts = ListOptions { sort: SortKey::Size, ..Default::default() };
         let mut v = read_dir(d.path(), &opts).unwrap();
-        // "alfa" tiene peso conocido, "zeta" todavía no: alfa debe ir antes.
-        let alfa = d.path().join("alfa");
-        sort_entries(&mut v, &opts, |p| if p == alfa { Some(9_000) } else { None });
-        assert_eq!(nombres(&v), vec!["alfa", "zeta", "grande.bin", "medio.txt"]);
+        // "alpha" has a known size, "zeta" does not yet: alpha must come first.
+        let alpha = d.path().join("alpha");
+        sort_entries(&mut v, &opts, |p| if p == alpha { Some(9_000) } else { None });
+        assert_eq!(names(&v), vec!["alpha", "zeta", "big.bin", "medium.txt"]);
     }
 
     #[test]
-    fn lo_desconocido_va_al_final_tambien_al_invertir_el_orden_por_peso() {
-        let d = arbol();
+    fn the_unknown_stays_at_the_end_even_when_the_size_order_is_reversed() {
+        let d = tree();
         let opts = ListOptions { sort: SortKey::Size, reverse: true, ..Default::default() };
         let mut v = read_dir(d.path(), &opts).unwrap();
-        let alfa = d.path().join("alfa");
-        sort_entries(&mut v, &opts, |p| if p == alfa { Some(9_000) } else { None });
-        // alfa tiene peso conocido y zeta no: alfa va antes aunque el orden esté invertido.
-        // Entre los archivos sí se aplica: medio.txt (500) antes que grande.bin (5000).
-        assert_eq!(nombres(&v), vec!["alfa", "zeta", "medio.txt", "grande.bin"]);
+        let alpha = d.path().join("alpha");
+        sort_entries(&mut v, &opts, |p| if p == alpha { Some(9_000) } else { None });
+        // alpha has a known size and zeta does not: alpha comes first even though
+        // the order is reversed. Among the files it does apply: medium.txt (500)
+        // before big.bin (5000).
+        assert_eq!(names(&v), vec!["alpha", "zeta", "medium.txt", "big.bin"]);
     }
 
     #[test]
-    fn no_sigue_los_enlaces_simbolicos_al_clasificar() {
+    fn does_not_follow_symlinks_when_classifying() {
         let d = TempDir::new().unwrap();
-        fs::create_dir(d.path().join("destino")).unwrap();
-        std::os::unix::fs::symlink(d.path().join("destino"), d.path().join("enlace")).unwrap();
+        fs::create_dir(d.path().join("target")).unwrap();
+        std::os::unix::fs::symlink(d.path().join("target"), d.path().join("link")).unwrap();
         let v = read_dir(d.path(), &ListOptions::default()).unwrap();
-        let enlace = v.iter().find(|e| e.name == "enlace").unwrap();
-        assert!(matches!(enlace.kind, EntryKind::Symlink { to_dir: true, broken: false }));
+        let link = v.iter().find(|e| e.name == "link").unwrap();
+        assert!(matches!(link.kind, EntryKind::Symlink { to_dir: true, broken: false }));
     }
 }
