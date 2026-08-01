@@ -1,25 +1,26 @@
 {
   "project": "fm",
-  "description": "Tres funciones nuevas: copiar al portapapeles del sistema con «y», abrir una pestaña de terminal con Claude Code con «C» y crear carpetas con «A»",
+  "description": "«t» pasa a ejecutar un comando dentro de fm, «T» abre la pestaña de terminal, y «T» y «C» dejan escoger entre pestaña y split de Ghostty",
   "generated": "2026-08-01",
-  "spec": "docs/superpowers/specs/2026-08-01-portapapeles-claude-y-carpetas-design.md",
-  "branch": "feature/portapapeles-claude-y-carpetas",
+  "spec": "docs/superpowers/specs/2026-08-01-comando-inline-y-splits-design.md",
+  "branch": "feature/comando-inline-y-splits",
   "base": "main",
   "conventions": {
     "verify": "export CARGO_TARGET_DIR=<el tuyo, distinto por agente> && cargo test && cargo clippy --all-targets -- -D warnings",
     "language": "TODO el código en INGLÉS, sin excepción: identificadores, comentarios, doc-comments, nombres de test, mensajes de assert! y los literales que acaban en pantalla. La conversación con el usuario es en español; README.md y docs/ también.",
     "build_dir": "El repositorio vive en un volumen exFAT donde cargo no puede usar enlaces duros. Cada agente exporta su propio CARGO_TARGET_DIR en el disco interno (/tmp/…), nunca el mismo que otro: dos cargo sobre el mismo directorio se bloquean entre sí.",
     "comments": "Los comentarios explican el PORQUÉ, no el qué: qué defecto evita cada decisión. Es lo más valioso del repositorio. Los del spec —las recetas verificadas en vivo— viajan al código, no se resumen.",
-    "invariant": "Nada toca el disco sin un diálogo aceptado. Todas las llamadas que mutan el disco salen de App::confirm, y a confirm solo se llega con un Enter sobre un modal.",
+    "invariant": "Nada toca el disco sin un diálogo aceptado. Todas las llamadas que mutan el disco salen de App::confirm, y a confirm solo se llega con un Enter sobre un modal. El comando de «t» no es una excepción: el texto del diálogo ES la acción, y llega a Command::spawn desde confirm.",
     "commit_policy": "Cada agente de una ola paralela trabaja en SU worktree y commitea allí al terminar, en su rama. El orquestador fusiona al cerrar la ola.",
     "tests": "Si un test importa, verifica por mutación que falla cuando debe fallar. Un test que pasa sin mirar nada es peor que no tenerlo."
   },
   "environment": {
     "_nota": "Verificado en vivo el 2026-08-01 en esta máquina. No hace falta volver a comprobarlo.",
     "terminal": "Ghostty (TERM_PROGRAM=ghostty), con diccionario AppleScript propio en /Applications/Ghostty.app/Contents/Resources/Ghostty.sdef",
-    "claude": "/Users/juanpablosuarezbrango/.local/bin/claude — está en el PATH de una shell de login, NO en el PATH que hereda Ghostty",
-    "pasteboard": "NSPasteboard::generalPasteboard + writeObjects(NSURL) deja public.file-url y NSFilenamesPboardType, admite varios archivos, sobrevive al proceso y no necesita bloques unsafe con objc2 0.6",
-    "ghostty_tab": "close tab (first tab of front window whose id is \"…\") es la sintaxis que cierra una pestaña; «close tab id \"…\"» es error de sintaxis"
+    "ghostty_split": "`split (focused terminal of selected tab of front window) direction right with configuration {initial working directory:…, initial input:…}` crea el panel Y ejecuta el comando dentro. Probado abriendo uno de verdad. `direction` es palabra clave de AppleScript: no puede viajar por argv.",
+    "ghostty_terminal_lookup": "`first terminal whose id is \"…\"` NO resuelve (error -1719). Para recorrerlos hay que anidar: `repeat with w in windows / repeat with t in terminals of w`.",
+    "login_shell": "CORREGIDO durante la ola B: el dato original («`$SHELL -lc` encuentra ~/.local/bin/claude») era falso, medido desde una shell que ya traía ese PATH heredado. Con `env -i HOME=$HOME /bin/zsh -lc 'command -v claude'` NO lo encuentra, y con `-ic` sí: ese directorio lo pone un `mise activate` del .zshrc. `-l` trae /etc/paths y .zprofile, que es lo que le falta a un fm lanzado desde el escritorio, y sigue siendo la elección correcta por ese motivo. SHELL es /bin/zsh en esta máquina.",
+    "help_box": "El cuadro de `?` ocupa 20 líneas lógicas y en 90x25 caben 21. La fila nueva de APP es la última que cabe: dos más y «q ^c quit» se sale sin avisar."
   },
   "waves": [
     {
@@ -28,25 +29,25 @@
         1
       ],
       "parallel": false,
-      "note": "Andamiaje. Lo hace el orquestador para que la ola B no comparta ni un archivo."
+      "note": "Andamiaje. Lo hace el orquestador para que la ola B no comparta ni un archivo y siga todo en verde."
     },
     {
       "id": "B",
       "tasks": [
         2,
-        3
+        3,
+        4
       ],
       "parallel": true,
-      "note": "Los dos módulos de sistema: portapapeles y terminal. Archivos disjuntos, worktrees separados."
+      "note": "Los dos módulos de sistema y el dibujo de los modales. Archivos disjuntos, worktrees separados. El de interfaz solo necesita los tipos, que la ola A ya dejó puestos."
     },
     {
       "id": "C",
       "tasks": [
-        4,
         5
       ],
-      "parallel": true,
-      "note": "Las teclas y el cuadro de atajos. Dependen de que B haya rellenado las firmas."
+      "parallel": false,
+      "note": "Las teclas y el ciclo de vida del comando. Depende de que B haya rellenado los cuerpos de command:: y terminal::."
     },
     {
       "id": "D",
@@ -54,13 +55,13 @@
         6
       ],
       "parallel": false,
-      "note": "--help, documentación, end-to-end sobre el binario de release y cierre."
+      "note": "Documentación, end-to-end sobre el binario de release y cierre."
     }
   ],
   "tasks": [
     {
       "id": 1,
-      "title": "Andamiaje: dependencias, constante, variante de PendingAction y firmas con todo!()",
+      "title": "Andamiaje: tipos, constantes y firmas nuevas con el comportamiento intacto",
       "wave": "A",
       "parallel": false,
       "depends_on": [],
@@ -69,27 +70,32 @@
       "owner": "orquestador",
       "files": {
         "create": [
-          "src/pasteboard.rs"
+          "src/command.rs"
         ],
         "modify": [
-          "Cargo.toml",
           "src/lib.rs",
           "src/config.rs",
+          "src/event.rs",
           "src/terminal.rs",
           "src/app/state.rs",
-          "src/app/operations.rs"
+          "src/app/mod.rs",
+          "src/app/keys.rs",
+          "src/app/operations.rs",
+          "src/ui/modal.rs",
+          "tests/terminal.rs"
         ]
       },
-      "produces": "El proyecto compilando y en verde con todo el andamiaje puesto, de modo que las tareas 2 a 5 solo rellenen cuerpos en sus propios archivos.",
+      "produces": "El proyecto compilando y en verde, con todos los tipos y firmas nuevos puestos y ningún comportamiento cambiado, de modo que las tareas 2 a 5 solo rellenen cuerpos en sus propios archivos.",
       "detalle": [
-        "Cargo.toml: bajo [target.'cfg(target_os = \"macos\")'.dependencies], objc2 = \"0.6\", objc2-app-kit (default-features=false, features [\"std\",\"NSPasteboard\"]) y objc2-foundation (default-features=false, features [\"std\",\"NSString\",\"NSURL\",\"NSArray\"]). Verificado que compila y funciona.",
-        "src/lib.rs: declarar el módulo `pasteboard`.",
-        "src/config.rs: CLAUDE_COMMAND = \"claude\", con el comentario de por qué existe FM_CLAUDE.",
-        "src/app/state.rs: PendingAction::CreateDir(PathBuf), con doc-comment.",
-        "src/app/operations.rs: el brazo de CreateDir en `confirm` con todo!(), inalcanzable hasta que la tarea 4 le ponga la tecla.",
-        "src/terminal.rs: firma de `run_here(dir, run: Option<&str>)` con todo!(). NO cambiar todavía `command_for` ni `open_here`: eso es de la tarea 3, que es dueña del archivo.",
-        "src/pasteboard.rs: doc-comment de módulo y firma de `copy_files` con todo!().",
-        "Al terminar, cargo test y cargo clippy --all-targets -- -D warnings siguen en verde."
+        "src/config.rs: COMMAND_OUTPUT_MAX_LINES, COMMAND_LINE_MAX_CHARS y COMMAND_POLL, cada una con el porqué de su valor.",
+        "src/lib.rs: declarar el módulo `command`.",
+        "src/command.rs: doc-comment de módulo y las firmas (`shell`, `spawn`, `collect`, `Output`, `Finish`) con todo!().",
+        "src/terminal.rs: `Placement` (Tab, SplitRight, SplitDown); `Opened` pasa de enum a struct { ran_command, as_placed }; `command_for`, `outcome_for` y `run_here` ganan el parámetro `at`. De momento `at` solo se acepta: el comportamiento es el de hoy, y es la tarea 3 la que escribe los scripts de split.",
+        "src/app/state.rs: PendingAction::RunCommand y ::OpenTerminal; Modal::Choice y Modal::Running, con doc-comments.",
+        "src/event.rs: AppEvent::CommandDone.",
+        "src/app/keys.rs, src/app/operations.rs, src/app/mod.rs, src/ui/modal.rs: las ramas nuevas con todo!() y las llamadas existentes adaptadas a las firmas nuevas SIN cambiar lo que hacen (`t` sigue abriendo pestaña hasta la tarea 5).",
+        "tests/terminal.rs: los 22 tests actuales adaptados a la firma nueva, sin añadir ninguno todavía.",
+        "Al terminar, cargo test y cargo clippy --all-targets -- -D warnings en verde."
       ],
       "verify": [
         "cargo test",
@@ -98,7 +104,7 @@
     },
     {
       "id": 2,
-      "title": "Copiar archivos al portapapeles del sistema",
+      "title": "Ejecutar un comando de shell y recoger su salida",
       "wave": "B",
       "parallel": true,
       "depends_on": [
@@ -108,32 +114,31 @@
       "status": "done",
       "files": {
         "create": [
-          "tests/pasteboard.rs"
+          "tests/command.rs"
         ],
         "modify": [
-          "src/pasteboard.rs"
+          "src/command.rs"
         ]
       },
-      "produces": "`pasteboard::copy_files` funcionando y probado de verdad: los tests escriben en un NSPasteboard con nombre único y leen de vuelta lo escrito.",
+      "produces": "`command::spawn` y `command::collect` funcionando y probados ejecutando comandos de verdad, con los topes de salida aplicados y dichos.",
       "detalle": [
-        "`copy_files(paths: &[PathBuf]) -> Result<usize, String>`: escribe las rutas como NSURL de archivo en el portapapeles general y devuelve cuántas entraron.",
-        "Detrás, una función que recibe el &NSPasteboard: es lo que permite que los tests usen NSPasteboard::pasteboardWithUniqueName() y no pisen el portapapeles de quien ejecuta la suite. Ese es el motivo de partirla en dos y va escrito en el código.",
-        "Una ruta que ya no existe se descarta (el listado puede estar desactualizado y pegar un archivo fantasma es peor que un aviso); si no queda ninguna, es Err.",
-        "Fuera de macOS, `copy_files` devuelve Err con un mensaje que lo dice; el crate tiene que seguir compilando ahí. Usa #[cfg(target_os = \"macos\")].",
-        "Verificado en un spike y no hay que volver a descubrirlo: generalPasteboard(), clearContents(), NSURL::fileURLWithPath() y writeObjects() NO necesitan bloque unsafe con objc2 0.6; ponerlo deja un warning de unused_unsafe que clippy -D warnings convierte en error.",
-        "Tests: un archivo; tres en orden; una carpeta; una ruta con espacios y comillas; una inexistente que se descarta y deja pasar al resto; todas inexistentes, que es Err; y que entre los tipos escritos están public.file-url y NSFilenamesPboardType, que son los que hacen que pegue en otras aplicaciones.",
-        "Verifica por mutación al menos el test de los tipos: si escribes texto plano en vez de URLs, tiene que fallar.",
-        "NO toques ningún otro archivo: src/terminal.rs es de la tarea 3 y src/app/** de la tarea 4."
+        "`shell() -> (String, Vec<&'static str>)`: `$SHELL -lc`, y `/bin/sh -lc` cuando SHELL no dice nada o está vacío. Por qué `-l` y no `-i` va escrito en el código: `-l` trae el PATH de login —donde vive ~/.local/bin/claude, verificado— y no lee el .zshrc que suele imprimir banners que ensuciarían la salida. Un SHELL presente pero vacío no es un override, igual que lee `terminal::detect` un FM_TERMINAL vacío.",
+        "`spawn(dir, command) -> Result<Child, String>`: current_dir(dir), stdin en null —sin terminal interactiva no hay nada que teclear, y sin esto un comando que pregunta se queda esperando para siempre—, stdout y stderr en pipe.",
+        "`collect(child) -> Output`: dos hilos, uno por tubería, porque leerlas una detrás de otra se bloquea en cuanto la otra llena su búfer; y espera al hijo con `try_wait` en bucle cada COMMAND_POLL en vez de `wait`, que es lo que deja que la tarea 5 pueda matarlo desde fuera mientras corre.",
+        "`Output { lines, status: Finish, truncated }` con `Finish::{Code(i32), Signal, Cancelled}`. La salida es stdout y detrás stderr, no entrelazadas: el porqué está en el spec y viaja al código.",
+        "Los topes: COMMAND_OUTPUT_MAX_LINES líneas y COMMAND_LINE_MAX_CHARS por línea. Cuando recortan, `truncated` lo dice: una salida cortada en silencio se lee como una salida completa.",
+        "Tests en tests/command.rs, ejecutando comandos de verdad (`echo`, `sh -c 'exit 3'`, `printf` a stderr): que la salida llega; que stderr llega; que un fallo se distingue de un éxito por el estado y no por la salida; que una salida enorme se recorta y lo dice; que una línea kilométrica se recorta; que `spawn` en una carpeta inexistente es Err y no un panic; que matar al hijo se recoge como terminado.",
+        "Verifica por mutación al menos el test de los topes: si quitas el recorte, tiene que fallar.",
+        "NO toques ningún otro archivo: src/terminal.rs es de la tarea 3, src/ui/** de la 4 y src/app/** de la 5."
       ],
       "verify": [
-        "cargo test --test pasteboard",
-        "cargo test pasteboard",
+        "cargo test --test command",
         "cargo clippy --all-targets -- -D warnings"
       ]
     },
     {
       "id": 3,
-      "title": "Abrir una pestaña de terminal ejecutando un comando",
+      "title": "Splits de Ghostty: pestaña, derecha o abajo",
       "wave": "B",
       "parallel": true,
       "depends_on": [
@@ -147,62 +152,26 @@
           "tests/terminal.rs"
         ]
       },
-      "produces": "`terminal::run_here(dir, Some(cmd))` construyendo el comando correcto para los cuatro launchers, con los tests que lo fijan.",
+      "produces": "`terminal::run_here(dir, cmd, Placement::…)` construyendo el AppleScript correcto para cada destino, y diciendo la verdad cuando el launcher no sabe hacer splits.",
       "detalle": [
-        "`command_for(launcher, dir, run: Option<&str>)`: el parámetro nuevo va aquí y los tests actuales se actualizan al pasarlo. `open_here(dir)` se queda como está y delega en `run_here(dir, None)`.",
-        "Ghostty con comando (receta verificada en vivo, no la cambies sin volver a verificarla): `set t to new tab in (front window) with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}`, con el mismo try/on error del script que ya hay. El `& return` es lo que dispara la ejecución y lo pone el script, no el argumento.",
-        "Por qué `initial input` y no `command`: `command` lanza el programa EN LUGAR de la shell, así que no hereda el PATH de login —claude vive en ~/.local/bin y con `command:\"claude\"` la pestaña se cerró sin ejecutar nada— y al salir no deja shell viva. Ese porqué va escrito en el código.",
-        "iTerm2 y Terminal.app: la misma línea de `cd` que ya escriben, con `& \"; \" & (item 2 of argv)` detrás.",
-        "FM_TERMINAL gana un segundo marcador OPCIONAL, `{cmd}`. Si está, recibe el comando. Si no está y había comando, `run_here` abre la pestaña igual y devuelve la advertencia para que la tarea 4 la ponga en un toast: callarse dejaría a alguien esperando una sesión que nunca arrancó. Decide tú la forma exacta de devolver «abrió pero no ejecutó» y déjala documentada.",
-        "La carpeta sigue viajando por argv y nunca concatenada: es lo que impide que una carpeta llamada `a\" & (do shell script \"…\") & \"b` ejecute nada. El comando sí se concatena en iTerm2 y Terminal.app porque no hay otra forma de decirle a una shell que ejecute algo; escribe por qué eso no es lo mismo (viene de una constante o de FM_CLAUDE, no del disco).",
-        "Tests en tests/terminal.rs: los doce que ya hay siguen pasando con la firma nueva, más los nuevos: que el comando llega como argumento aparte en Ghostty, que una carpeta con comillas no se cuela en el AppleScript ni con comando ni sin él, que {cmd} se sustituye en el custom, y que un custom sin {cmd} avisa en vez de callarse.",
-        "NO toques src/app/**, src/config.rs ni src/pasteboard.rs."
+        "Cuatro constantes nuevas de AppleScript para Ghostty: derecha y abajo, con y sin comando. Receta verificada en vivo, no la cambies sin volver a verificarla: `set s to split (focused terminal of selected tab of front window) direction right with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}`.",
+        "El mismo try/on error que ya tienen los otros scripts: sin ventana abierta no hay terminal que partir, y una ventana nueva es lo más parecido a lo que se pidió.",
+        "La dirección va escrita en el texto del script y por eso hay cuatro constantes en vez de una con un hueco: `right` y `down` son palabras clave de AppleScript, no cadenas, y no pueden viajar por argv. Que vengan de un enum cerrado del programa —y no del disco— es lo que hace que eso no sea una inyección. Escríbelo.",
+        "La carpeta y el comando siguen viajando por argv exactamente igual que hoy.",
+        "iTerm2, Terminal.app y FM_TERMINAL no saben hacer splits: pedirles uno abre una pestaña y `outcome_for` lo reporta con `as_placed: false`. No se inventa la receta de iTerm2: este repositorio no da por buena una receta de AppleScript sin haberla visto funcionar, y aquí no hay dónde. Ese porqué va en el código.",
+        "`outcome_for` devuelve las dos respuestas por separado —`ran_command` y `as_placed`— porque un FM_TERMINAL sin {cmd} al que además se le pide un split falla en las dos cosas y ninguna puede callarse.",
+        "Tests: los 22 que ya hay siguen pasando; que cada dirección produce su script y no el de la otra; que la carpeta hostil `a\" & (do shell script \"…\") & \"b` sigue sin colarse en el AppleScript de un split, con comando y sin él; que pedir un split a iTerm2, a Terminal.app y a un FM_TERMINAL devuelve el script de pestaña y `as_placed: false`; que un Ghostty con split y comando deja el comando como argumento aparte.",
+        "NO toques src/app/**, src/ui/**, src/command.rs ni src/config.rs."
       ],
       "verify": [
         "cargo test --test terminal",
-        "cargo test terminal",
         "cargo clippy --all-targets -- -D warnings"
       ]
     },
     {
       "id": 4,
-      "title": "Las tres teclas: «y» copiar, «C» Claude Code y «A» carpeta nueva",
-      "wave": "C",
-      "parallel": true,
-      "depends_on": [
-        2,
-        3
-      ],
-      "commit": true,
-      "status": "done",
-      "files": {
-        "create": [],
-        "modify": [
-          "src/app/keys.rs",
-          "src/app/operations.rs",
-          "tests/operations.rs"
-        ]
-      },
-      "produces": "Las tres teclas conectadas y probadas, sin romper la invariante de que nada toca el disco sin diálogo aceptado.",
-      "detalle": [
-        "`y`: copia con `pasteboard::copy_files` lo que devuelve `self.targets()` —las marcas si las hay, si no lo que está bajo el cursor, igual que x, d y D—. NO limpia las marcas: copiar no consume nada, a diferencia de cortar, y ese porqué va en un comentario. Éxito y fracaso van a un toast; nunca a un panic.",
-        "`C`: `terminal::run_here(&self.cwd, Some(cmd))` donde cmd es FM_CLAUDE si está y `config::CLAUDE_COMMAND` si no. Solo si `self.spawn_terminal`, el mismo flag que apaga `t` en los tests: una suite no abre pestañas en el escritorio de quien la ejecuta. El fallo va a un toast.",
-        "`A`: `ask_create_dir()` abre `Modal::Input` titulado \"New folder\", buffer vacío, `PendingAction::CreateDir(self.cwd.clone())`. Al confirmar, el nombre se pasa a `create_now` con la barra final asegurada (sin duplicarla si el usuario ya la escribió), que es lo que hace que `ops::create` cree la carpeta y los directorios intermedios.",
-        "`Tab` NO cicla extensiones en el diálogo de carpeta: la condición actual mira `PendingAction::Create(_)` y tiene que seguir mirando solo eso. Añade un test que lo fije.",
-        "Tests en tests/operations.rs, siguiendo lo que ya hay: que `A` abre el diálogo sin crear nada; que `Esc` lo cierra sin crear nada; que `Enter` crea la carpeta; que crea también los intermedios («docs/2026/enero»); que Tab no mete extensiones ahí; y que `y` y `C` no abren ningún modal ni tocan el disco.",
-        "El toast de `y` y el título del diálogo son texto de interfaz: en inglés, como todo lo que acaba en pantalla.",
-        "NO toques src/ui/** (es de la tarea 5), ni src/terminal.rs, ni src/pasteboard.rs, ni src/config.rs."
-      ],
-      "verify": [
-        "cargo test --test operations",
-        "cargo test",
-        "cargo clippy --all-targets -- -D warnings"
-      ]
-    },
-    {
-      "id": 5,
-      "title": "Las tres teclas nuevas en el cuadro de atajos",
-      "wave": "C",
+      "title": "Los dos modales nuevos y la fila nueva del cuadro de atajos",
+      "wave": "B",
       "parallel": true,
       "depends_on": [
         1
@@ -215,14 +184,15 @@
           "tests/ui_modal.rs"
         ]
       },
-      "produces": "El modal de `?` con las tres teclas nuevas y sin que ninguna fila se salga del cuadro.",
+      "produces": "`Modal::Choice` y `Modal::Running` dibujados, y el cuadro de `?` con la tecla nueva sin que ninguna fila se salga.",
       "detalle": [
-        "FILES pasa a ocho filas: a new file · A new folder · r rename · y copy to clipboard · x cut · p paste here · d move to Trash · D delete forever.",
-        "APP pasa a cuatro: t terminal here · C Claude Code here · ? this help · q ^c quit.",
-        "«copy to clipboard» mide 17 columnas y HELP_ACTION_WIDTH son 18: cabe sin tocar ninguna constante. Si algo no cupiera, acorta el texto antes que ensanchar el cuadro, y di por qué.",
-        "El renderizador ya rellena la columna corta cuando una sección tiene menos filas que la de al lado: comprueba que con 6 contra 8 sigue saliendo bien y que no aparecen espacios de más al final de una línea, que suman ancho sin añadir nada que leer.",
-        "Actualiza tests/ui_modal.rs: el test que mide fila a fila que ninguna se pasa del interior del cuadro tiene que seguir cubriendo las filas nuevas, y añade la comprobación de que las tres teclas nuevas aparecen.",
-        "NO toques src/app/**, src/config.rs ni ningún otro archivo."
+        "`Modal::Choice`: el título, una línea por opción con su tecla en el color de acento —como las teclas del cuadro de atajos— y el pie «esc cancel». Ancho MODAL_WIDTH_CONFIRM, severidad Info.",
+        "`Modal::Running`: el comando que está corriendo, un spinner animado con `frames` y el pie «esc cancel». El comando puede ser largo: recórtalo al ancho del cuadro en vez de dejar que `Wrap` lo parta en cuatro líneas y el cuadro crezca a lo alto mientras corre.",
+        "El spinner sale de `frames`, que lo incrementa el Tick: `render_modal` no recibe nada más que el modal y no se le va a ensanchar la firma por un spinner.",
+        "El cuadro de `?`: APP pasa a cinco filas —t run command · T terminal here · C Claude Code here · ? this help · q ^c quit—. «Claude Code here» mide 16 columnas y HELP_ACTION_WIDTH son 18: cabe sin tocar ninguna constante.",
+        "AVISO MEDIDO: el cuadro ocupa hoy 20 líneas lógicas y en 90x25 caben 21. Esta fila es la última que cabe. Ejecuta el test que mide fila a fila en 90x25 y comprueba en el volcado que «q ^c quit» sigue DENTRO del cuadro. Si no cupiera, acorta un texto antes que ensanchar el cuadro, y di por qué.",
+        "Tests en tests/ui_modal.rs: que los dos modales nuevos se dibujan con lo que llevan dentro; que un comando larguísimo no hace crecer el cuadro; que las teclas t, T y C aparecen en la ayuda con su texto; y que el test que mide fila a fila sigue cubriendo la fila nueva.",
+        "NO toques src/app/**, src/command.rs, src/terminal.rs ni src/config.rs."
       ],
       "verify": [
         "cargo test --test ui_modal",
@@ -231,12 +201,50 @@
       ]
     },
     {
+      "id": 5,
+      "title": "Las tres teclas: «t» comando inline, «T» terminal y «C» Claude, las dos últimas con destino",
+      "wave": "C",
+      "parallel": false,
+      "depends_on": [
+        2,
+        3,
+        4
+      ],
+      "commit": true,
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/app/keys.rs",
+          "src/app/operations.rs",
+          "src/app/mod.rs",
+          "tests/operations.rs"
+        ]
+      },
+      "produces": "Las tres teclas conectadas y probadas, con el comando corriendo en un hilo, cancelable, y sin romper la invariante de que nada toca el disco sin un diálogo aceptado.",
+      "detalle": [
+        "`t`: `ask_run_command()` abre `Modal::Input` titulado «Run command», buffer vacío, `PendingAction::RunCommand(self.cwd.clone())`. Un buffer vacío al confirmar no lanza nada y lo dice en un toast.",
+        "`T` y `C`: `Modal::Choice` con las tres opciones —t new tab · l split right · j split down— y `PendingAction::OpenTerminal { dir, command }`, donde command es None para `T` y el de Claude para `C`. La función `claude_command()` que ya existe no se toca.",
+        "En `on_key_modal`, `Modal::Choice` acepta solo las teclas de sus opciones: escribe la elegida en `picked` y devuelve Response::Confirm. Cualquier otra tecla NO cierra el cuadro —un diálogo no se acepta por una pulsación suelta—, y `Esc` sí. Añade un test que lo fije.",
+        "`confirm`: RunCommand lanza el comando en un hilo y deja `Modal::Running`; OpenTerminal llama a `terminal::run_here(&dir, cmd, placement)` detrás del flag `spawn_terminal`, y compone el toast con las DOS respuestas de `Opened`: el comando que no llegó y el split que salió pestaña son avisos distintos y pueden darse a la vez.",
+        "El hilo del comando: guarda el `Child` en un `Arc<Mutex<…>>` en `App` para poder matarlo, envía `AppEvent::CommandDone` al terminar y `App::on_event` lo recoge. `Esc` sobre `Modal::Running` mata al hijo; escribe en un comentario que eso mata a la shell y no necesariamente a sus nietos, y por qué se acepta (matar el grupo pide un bloque unsafe y este repositorio no tiene ninguno).",
+        "Al terminar: salida o fallo abren `Modal::Report` con el estado en el título; éxito silencioso es solo un toast, porque abrir un cuadro vacío después de un `chmod +x` es ruido. En los dos casos `reload()` y `sizes.invalidate(&self.cwd)`: el comando ha podido cambiar la carpeta y la lista se quedaría mintiendo.",
+        "`Modal::Running` incrementa `frames` en `on_event(Tick)`, igual que el toast hace con el suyo.",
+        "Tests en tests/operations.rs, siguiendo lo que ya hay: que `t` abre el diálogo y no ejecuta nada; que Esc lo cierra sin ejecutar; que un `echo` de verdad acaba con su salida en el Report (bombea eventos hasta el CommandDone, como hacen los tests de operaciones con OpDone); que un comando que falla lo dice en el título; que un comando vacío no lanza nada; que `T` y `C` abren el cuadro de elección sin abrir ninguna terminal; que una tecla que no está entre las opciones no lo cierra; y que el comando corre en la carpeta de la columna central (un `pwd` lo demuestra).",
+        "El flag `spawn_terminal` sigue apagando `T` y `C` en la suite. El comando inline NO va detrás de ese flag: no abre ninguna ventana en el escritorio de quien ejecuta la suite, y poder ejecutar un `echo` de verdad es lo que hace que estos tests miren algo.",
+        "NO toques src/ui/**, src/terminal.rs, src/command.rs ni src/config.rs."
+      ],
+      "verify": [
+        "cargo test --test operations",
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
+    },
+    {
       "id": 6,
-      "title": "--help, documentación, end-to-end y cierre",
+      "title": "Documentación, end-to-end y cierre",
       "wave": "D",
       "parallel": false,
       "depends_on": [
-        4,
         5
       ],
       "commit": true,
@@ -244,19 +252,19 @@
       "owner": "orquestador",
       "files": {
         "modify": [
-          "src/main.rs",
           "README.md",
           "docs/context/README.md",
+          "docs/internals.md",
           "tasks.json"
         ]
       },
       "produces": "Suite verde, clippy limpio, binario de release ejercitado de verdad y documentación al día.",
       "detalle": [
-        "src/main.rs: FM_CLAUDE en el bloque de variables de entorno de --help, junto a FM_TERMINAL y FM_IMAGE_PROTOCOL. El test inline del --help se actualiza.",
         "cargo test, cargo clippy --all-targets -- -D warnings y cargo build --release.",
-        "End-to-end sobre el binario de release: copiar un PNG con `y` y comprobar desde otro proceso que el portapapeles lleva su ruta; copiar tres archivos marcados y comprobar que están los tres y en orden; pulsar `C` y comprobar que la pestaña nueva está en la carpeta correcta con Claude Code corriendo; crear docs/2026/enero con `A`; abrir la ayuda y comprobar que ninguna fila se parte.",
+        "End-to-end sobre el binario de release: `t` con un comando que escribe un archivo y comprobar que aparece en la lista; `t` con un comando que falla y ver el estado en el cuadro; `T` → `l` y comprobar que el split se abrió en la carpeta correcta; `C` → `j` y comprobar que hay un proceso claude vivo en el panel de abajo; el cuadro de `?` volcado a 90x25 con la fila nueva dentro.",
         "Barrer el árbol buscando español olvidado en el código nuevo.",
-        "README.md y docs/context/README.md en español, actualizados: los tres atajos nuevos, la tabla de archivos y líneas, la variable FM_CLAUDE, la tabla de cobertura y las decisiones no obvias que merezcan quedar escritas (por qué NSPasteboard y no osascript, por qué initial input y no command, por qué el módulo se llama pasteboard).",
+        "README.md en INGLÉS (es el escaparate público): las teclas nuevas, cómo se escoge el destino, y los límites que se documentan —Esc mata la shell y no a sus nietos, no hay alias ni comandos interactivos, los splits solo en Ghostty—.",
+        "docs/context/README.md y docs/internals.md en español: la tabla de archivos y líneas, las decisiones no obvias (por qué $SHELL -lc, por qué cuatro constantes de script y no una con un hueco, por qué Opened pasó a struct, por qué el spinner cuenta frames en el modal) y la tabla de cobertura.",
         "Dejar tasks.json con todas las tareas en done y el bloque de resultado."
       ],
       "verify": [
@@ -268,26 +276,29 @@
   ],
   "completed": "2026-08-01",
   "result": {
-    "tests": "214 pasando, 3 ignorados (eran 179 y 2)",
+    "tests": "262 pasando, 3 ignorados (eran 214 y 3)",
     "clippy": "limpio con --all-targets -- -D warnings",
     "release": "compila",
     "e2e": [
-      "`C` sobre el binario de la rama: abrió una pestaña de Ghostty en la carpeta pedida, con un proceso `claude` de 21 s de vida dentro y la pestaña titulada «claude».",
-      "`y` con un PNG de nombre hostil (`una imagen \"rara\".png`): leído desde otro proceso, el file-url llega entero y escapado.",
-      "`y` con tres archivos: los tres, en el orden en que se marcaron; con uno inexistente entre ellos, dos y el aviso que lo cuenta.",
-      "`A` con `docs/2026/january`: el árbol entero creado de una pulsación.",
-      "El cuadro de atajos, volcado a 90x25: las tres teclas nuevas dentro del cuadro y ninguna fila partida."
+      "Vive en el repositorio, en `tests/e2e/`: un script de expect que teclea sobre un pty propio y un mini emulador que reconstruye la pantalla. 10 comprobaciones, todas en verde sobre el binario de release.",
+      "Verificado por mutación: mutar el título del diálogo tumba 1 comprobación; desconectar la tecla `t` tumba 5; restaurado, 10 de 10.",
+      "A mano, porque abre ventanas: `T`→`l` dejó un panel a la derecha en la carpeta pedida; `C`→`j` uno debajo con un proceso `claude` vivo y el panel titulado «claude». Los dos cerrados después, con el recuento de paneles de Ghostty igual que antes (7)."
     ],
     "hallazgos": [
-      "Lo que `writeObjects` deja en el portapapeles es una promesa que cumple el proceso escritor: copiando tres archivos y muriendo en el acto, solo sobrevivía uno. Se arregla escribiendo NSFilenamesPboardType a mano con setPropertyList, que copia los bytes al servidor en el momento. Medido: 1 de 3 con el escritor muerto, 3 de 3 manteniéndolo vivo un segundo.",
-      "El primer test de ese defecto pasaba en verde con el arreglo puesto y quitado: sobre un pasteboard con nombre propio el defecto no se reproduce. Lo cazó la verificación por mutación; ahora usa el portapapeles general y va #[ignore].",
-      "Ghostty: `command:` lanza el programa en lugar de la shell y no hereda el PATH de login (`command:\"claude\"` cerró la pestaña sin ejecutar nada). `initial input:` lo escribe en la shell de siempre, que es lo que deja la pestaña viva al salir de Claude.",
-      "No se pudo pilotar la TUI real desde fuera: el `send key` de Ghostty acepta el comando pero no entrega nada, y su `input text` va envuelto en bracketed paste. Queda anotado en docs/context §7 y §10.",
-      "Al cuadro de atajos le queda una sola línea de margen en una terminal de 90x25: dos filas más y la última vuelve a caerse fuera, en silencio.",
-      "`cargo fmt` no forma parte del flujo de este repositorio: sin rustfmt.toml reformatearía los 30 archivos, incluidos los que nadie ha tocado."
+      "La TUI real SÍ se puede pilotar desde fuera, y estaba anotado como imposible desde dos ramas atrás. Faltaba `set stty_init \"rows N cols M\"` ANTES del spawn: sin tamaño de pty, ratatui calcula un área vacía y no dibuja ni un byte, y el volcado sale de cero bytes sin ningún error que lo explique.",
+      "Y una segunda trampa detrás: buscar texto en el flujo en bruto falla porque ratatui redibuja por diferencias, así que hay que aplicar los posicionamientos y reconstruir la rejilla para leer lo que de verdad se ve.",
+      "El dato de que `$SHELL -lc` encuentra `claude` era FALSO: la medición que lo confirmaba se hizo desde una shell que ya traía ese PATH heredado. Con `env -i`, `-lc` no lo encuentra y `-ic` sí; `~/.local/bin` llega por un `mise activate` del `.zshrc`. `-l` sigue siendo la elección correcta, pero por otro motivo, y el límite está documentado en README, docs/ y el propio spec.",
+      "Esperar a que cierren las dos tuberías después de un `Esc` cuelga de verdad: un `sleep` nieto las mantiene abiertas, medido en 29,74 s con el cuadro «Running» puesto. La espera vuelve en cuanto el hijo sale y hay cancelación.",
+      "El cuadro de atajos se quedó con margen CERO en 90x25: 21 filas de 21. Hay un test nuevo que falla con los dos números en la cara, así que la próxima fila tendrá que sustituir a otra.",
+      "`--help` prometía que `t` abría una terminal y siguió prometiéndolo después de que dejara de hacerlo. Corregido, y con un test que vigila esa frase: una tecla nombrada en `--help` es una promesa."
+    ],
+    "extras": [
+      "Se saldó la deuda de idioma que arrastraban `tests/ui_panes.rs` y `tests/ui_modal.rs` («carpeta», «archivo.txt» como datos de test), anotada como pendiente en la rama anterior.",
+      "El README estaba desactualizado respecto de la rama anterior: le faltaban `A`, `y`, `C` y `FM_CLAUDE`. Al día."
     ],
     "pendiente": [
-      "`tests/ui_panes.rs` y `tests/ui_modal.rs` usan «carpeta» y «archivo.txt» como datos de test. Es español anterior a esta rama y no se tocó para no ensuciar el diff."
+      "El end-to-end se ejecuta a mano: necesita binario de release y `expect`, así que no es un `cargo test`. Colgarlo de un `#[test] #[ignore]` queda anotado en docs/context §10.",
+      "`Esc` mata la shell y no a sus nietos. Matar el grupo pide `libc::kill(-pgid)` y el primer bloque `unsafe` del repositorio: es una decisión, no un retoque, y también queda en §10."
     ]
   }
 }

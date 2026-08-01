@@ -1,5 +1,5 @@
-//! Modals: confirmation, text input, permanent deletion, progress, report and
-//! help.
+//! Modals: confirmation, text input, permanent deletion, one-key choice,
+//! progress, running command, report and help.
 //!
 //! No operation that touches the disk (rename, move, Trash, permanent
 //! deletion) happens without first going through one of these dialogs: they
@@ -20,7 +20,15 @@ use crate::config::{
     HELP_ACTION_WIDTH, HELP_COLUMN_GAP, HELP_KEY_WIDTH, MODAL_WIDTH_CONFIRM, MODAL_WIDTH_HELP,
     MODAL_WIDTH_PROGRESS, MODAL_WIDTH_REPORT, PROGRESS_BAR_CELLS,
 };
+use crate::fs::format;
 use crate::ui::theme;
+
+/// Width of the key column in the choice dialog, so that every action starts
+/// at the same one. It is not in `config` with the other proportions because
+/// it is not a number anybody would want to tune: it is the width of a single
+/// character —which is all the dialog ever asks for— plus the gap that keeps
+/// it from touching the word next to it.
+const CHOICE_KEY_WIDTH: usize = 4;
 
 /// Centers a `w`×`h` rectangle inside `area`, splitting the leftover margin
 /// evenly on each side.
@@ -133,6 +141,31 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
             lines.push(footer("enter confirm · esc cancel"));
             draw_modal(frame, area, title, Severity::Danger, lines, MODAL_WIDTH_CONFIRM);
         }
+        Modal::Choice { title, options, .. } => {
+            // The key of each option goes in the accent color, the same one the
+            // shortcut table paints its keys with: this dialog is answered with
+            // one keystroke and nothing else, so which key that is has to be
+            // the first thing the eye lands on.
+            let mut lines: Vec<Line> = options
+                .iter()
+                .map(|(key, action)| {
+                    Line::from(vec![
+                        Span::styled(
+                            pad(&key.to_string(), CHOICE_KEY_WIDTH),
+                            Style::new().fg(theme::ACCENT),
+                        ),
+                        Span::raw(action.clone()),
+                    ])
+                })
+                .collect();
+            lines.push(Line::raw(""));
+            // No "enter confirm" here, unlike every other dialog: the key that
+            // picks is the key that confirms, and an Enter that does nothing
+            // would be one more thing to try before finding out it is not the
+            // way out.
+            lines.push(footer("esc cancel"));
+            draw_modal(frame, area, title, Severity::Info, lines, MODAL_WIDTH_CONFIRM);
+        }
         Modal::Progress { label, done, total } => {
             // `total` is measured with `tree_bytes` before the copy starts; if
             // a file grows in the meantime, `done` can end up exceeding
@@ -154,6 +187,36 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                 ]),
             ];
             draw_modal(frame, area, "Working", Severity::Info, lines, MODAL_WIDTH_PROGRESS);
+        }
+        Modal::Running { command, frames } => {
+            // `frames` is counted by the tick and read here, which is what lets
+            // the spinner turn without `render_modal` being handed anything but
+            // the modal.
+            let spin = theme::SPINNER[frames % theme::SPINNER.len()];
+            let head = format!("{spin} ");
+            // The command is cut to one row instead of being left to `Wrap`: a
+            // `find / … | xargs …` takes four rows, and every one of them makes
+            // the box taller —while it runs, in front of whoever is waiting for
+            // it to end—. `wrapped_rows` charges a second row from `inner - 1`
+            // columns on, so that is the budget the whole line has, and it is
+            // spent in screen columns and not in bytes: a command with accents
+            // or CJK in it would otherwise be cut well short of the room it
+            // really takes up.
+            let inner = usize::from(MODAL_WIDTH_CONFIRM.saturating_sub(4));
+            let room = inner.saturating_sub(1).saturating_sub(head.width());
+            let lines = vec![
+                Line::from(vec![
+                    Span::styled(head, Style::new().fg(theme::ACCENT)),
+                    Span::raw(format::truncate_right(command, room)),
+                ]),
+                Line::raw(""),
+                footer("esc cancel"),
+            ];
+            // "Running" and not "Running…": the ellipsis says the thing has not
+            // finished, and the spinner right underneath says it better because
+            // it actually moves. It reads as the pair it is with the "Working"
+            // of `Progress`.
+            draw_modal(frame, area, "Running", Severity::Info, lines, MODAL_WIDTH_CONFIRM);
         }
         Modal::Report { title, lines, scroll } => {
             let body: Vec<Line> = lines
@@ -200,6 +263,10 @@ struct HelpSection {
 // "filter here" and "search subtree" instead of one line asking you to decode
 // that a leading `*` means recursive.
 //
+// `t` runs a command inside `fm` and the terminal tab moved to `T`. This table
+// is the only place that says so: a row still reading "t  terminal here" would
+// keep sending everyone to the key that stopped doing it.
+//
 // Quit closes the "App" section and comes last: `q` answers even with an
 // operation in progress —which is when knowing it really matters, because the
 // progress bar looks a lot like a hung application— and Ctrl-C quits from any
@@ -212,12 +279,19 @@ struct HelpSection {
 // and saying how to quit— and nothing warned about it. What is gone now is the
 // cause of the wrapping, not the reason for counting rows.
 //
-// What is left of that room is one line. The table is twenty logical lines and
-// a 90×25 terminal —the size the test fixes— has room for twenty-one, because
-// `draw_modal` clips the box to the height of the screen minus two. Two more
-// rows in the taller half of any block leave "q  ^c quit" outside the box
-// again, and again without a word. A seventh section is no longer something
-// that can be added without finding it the room first.
+// That room is now spent, and this is measured and not estimated. The table is
+// twenty-one logical lines and a 90×25 terminal —the size the test fixes— holds
+// exactly twenty-one: `draw_modal` clips the box to the height of the screen
+// minus two, and two of those go to the border. The margin is zero rows, and
+// "t  run command" was the last one that fit.
+//
+// So one more row in the taller half of any block leaves "q  ^c quit" outside
+// the box again, and again without a word. Whatever comes next has to take the
+// place of a row that leaves, or shorten a section, and cannot simply be piled
+// on top; a seventh section needs the room found for it first.
+// `the_help_table_leaves_no_room_to_spare_in_a_normal_terminal` measures the
+// margin against the box that actually gets drawn, so nobody has to trust this
+// paragraph.
 const HELP: [[HelpSection; 2]; 3] = [
     [
         HelpSection {
@@ -271,7 +345,8 @@ const HELP: [[HelpSection; 2]; 3] = [
         HelpSection {
             title: "APP",
             rows: &[
-                ("t", "terminal here"),
+                ("t", "run command"),
+                ("T", "terminal here"),
                 ("C", "Claude Code here"),
                 ("?", "this help"),
                 ("q  ^c", "quit"),

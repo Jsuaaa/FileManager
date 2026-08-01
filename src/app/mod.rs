@@ -111,6 +111,10 @@ pub struct App {
     /// Counter used to animate the spinner.
     pub frame: usize,
     op: Option<std::thread::JoinHandle<()>>,
+    /// The command that `t` launched, while it runs: it is what `Esc` needs to
+    /// reach in order to kill it. `None` whenever there is none, which is
+    /// every moment the "Running" box is not on screen.
+    command: Option<operations::RunningCommand>,
     /// Visible rows of the middle column. It is not configuration and that is
     /// why it is not in `config`: `ui::render` measures it from the terminal's
     /// real height on every draw. The value it is born with only has to hold
@@ -153,6 +157,7 @@ impl App {
             preview_cells: (40, 20),
             frame: 0,
             op: None,
+            command: None,
             viewport: 20,
             tx,
         };
@@ -282,6 +287,14 @@ impl App {
                 };
                 Flow::Continue
             }
+            // The command `t` launched has ended, whichever way. It is the
+            // only thing that takes the "Running" box down, `Esc` included:
+            // what `Esc` does is kill the command, and the report of what it
+            // had written by then still comes through here.
+            AppEvent::CommandDone { output } => {
+                self.report_command(output);
+                Flow::Continue
+            }
             AppEvent::Tick => {
                 self.frame = self.frame.wrapping_add(1);
                 if let Some(t) = &mut self.toast {
@@ -289,6 +302,13 @@ impl App {
                     if t.frames == 0 {
                         self.toast = None;
                     }
+                }
+                // The spinner of a command that is running turns on the tick,
+                // exactly like the toast counts its own frames down here: that
+                // is what lets `render_modal` draw it with nothing in hand but
+                // the modal.
+                if let Mode::Modal(Modal::Running { frames, .. }) = &mut self.mode {
+                    *frames = frames.wrapping_add(1);
                 }
                 // The re-ranking of the recursive search: the batches only
                 // leave a note that what was collected got ahead of what was

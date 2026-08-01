@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use fm::terminal::{Launcher, Opened, command_for, detect, outcome_for};
+use fm::terminal::{Launcher, Placement, command_for, detect, outcome_for};
 
 /// A folder name that is a valid AppleScript injection: a double quote closes
 /// the string literal, `&` concatenates, and `do shell script` runs whatever
@@ -35,6 +35,16 @@ const QUOTED_COMMAND: &str = "claude -p \"one & two\"";
 /// concatenating the path would be dangerous.
 const APPLESCRIPT_LAUNCHERS: [Launcher; 3] =
     [Launcher::Ghostty, Launcher::ITerm2, Launcher::AppleTerminal];
+
+/// The two splits, each with the keyword its script has to carry and the one it
+/// must not. Both are checked because the direction is the one thing about a
+/// split that is written into the text of the script instead of handed over as
+/// an argument, so it is the one thing a copy-pasted constant can get wrong
+/// while still looking like a split.
+const SPLITS: [(Placement, &str, &str); 2] = [
+    (Placement::SplitRight, "direction right", "direction down"),
+    (Placement::SplitDown, "direction down", "direction right"),
+];
 
 /// Splits what `command_for` built into the script —pairs of `-e` and a line—
 /// and the arguments behind it, which are the ones `on run argv` collects.
@@ -99,7 +109,7 @@ fn an_empty_fm_terminal_is_not_an_override() {
 
 #[test]
 fn ghostty_is_asked_over_osascript_with_the_folder_as_the_last_argument() {
-    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "osascript");
     let (folder, script) = args.split_last().expect("the folder goes at the end");
@@ -124,7 +134,7 @@ fn ghostty_is_asked_over_osascript_with_the_folder_as_the_last_argument() {
 #[test]
 fn iterm2_and_terminal_app_are_asked_over_osascript_too() {
     for launcher in [Launcher::ITerm2, Launcher::AppleTerminal] {
-        let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+        let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
         assert_eq!(program, "osascript", "{launcher:?}");
         assert_eq!(args.last().map(String::as_str), Some("/tmp/work"), "{launcher:?}");
         assert!(
@@ -141,7 +151,7 @@ fn iterm2_and_terminal_app_are_asked_over_osascript_too() {
 fn a_hostile_folder_name_does_not_get_into_the_applescript() {
     for launcher in APPLESCRIPT_LAUNCHERS {
         for run in [None, Some(CLAUDE)] {
-            let (_, args) = command_for(&launcher, Path::new(HOSTILE), run);
+            let (_, args) = command_for(&launcher, Path::new(HOSTILE), run, Placement::Tab);
             let (script, argv) = script_and_argv(&args);
 
             assert_eq!(
@@ -165,7 +175,7 @@ fn a_hostile_folder_name_does_not_get_into_the_applescript() {
 #[test]
 fn the_custom_command_puts_the_folder_where_the_braces_are() {
     let launcher = Launcher::Custom("wezterm start --cwd {}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start", "--cwd", "/tmp/work"]);
@@ -176,7 +186,7 @@ fn the_custom_command_puts_the_folder_where_the_braces_are() {
 #[test]
 fn a_custom_command_with_no_braces_gets_the_folder_at_the_end() {
     let launcher = Launcher::Custom("alacritty --working-directory".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "alacritty");
     assert_eq!(args, vec!["--working-directory", "/tmp/work"]);
@@ -188,12 +198,12 @@ fn a_custom_command_with_no_braces_gets_the_folder_at_the_end() {
 #[test]
 fn the_folder_of_a_custom_command_is_always_a_single_argument() {
     let launcher = Launcher::Custom("wezterm start --cwd={}".to_string());
-    let (program, args) = command_for(&launcher, Path::new(HOSTILE), None);
+    let (program, args) = command_for(&launcher, Path::new(HOSTILE), None, Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start".to_string(), format!("--cwd={HOSTILE}")]);
 
-    let (_, args) = command_for(&launcher, Path::new("/tmp/two words"), None);
+    let (_, args) = command_for(&launcher, Path::new("/tmp/two words"), None, Placement::Tab);
     assert_eq!(args, vec!["start", "--cwd=/tmp/two words"]);
 }
 
@@ -205,7 +215,7 @@ fn the_folder_of_a_custom_command_is_always_a_single_argument() {
 /// replaced the shell with it.
 #[test]
 fn ghostty_runs_the_command_through_initial_input_and_gets_it_as_an_argument() {
-    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), Some(CLAUDE));
+    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
 
     assert_eq!(program, "osascript");
     let (script, argv) = script_and_argv(&args);
@@ -233,7 +243,7 @@ fn ghostty_runs_the_command_through_initial_input_and_gets_it_as_an_argument() {
 #[test]
 fn iterm2_and_terminal_app_write_the_command_behind_the_cd() {
     for launcher in [Launcher::ITerm2, Launcher::AppleTerminal] {
-        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE));
+        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
         let (script, argv) = script_and_argv(&args);
 
         assert_eq!(argv, ["/tmp/work", CLAUDE], "{launcher:?}");
@@ -255,7 +265,7 @@ fn iterm2_and_terminal_app_write_the_command_behind_the_cd() {
 #[test]
 fn a_command_with_quotes_does_not_get_into_the_applescript_either() {
     for launcher in APPLESCRIPT_LAUNCHERS {
-        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND));
+        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND), Placement::Tab);
         let (script, argv) = script_and_argv(&args);
 
         assert_eq!(
@@ -273,7 +283,7 @@ fn a_command_with_quotes_does_not_get_into_the_applescript_either() {
 #[test]
 fn the_custom_command_puts_the_command_where_cmd_is() {
     let launcher = Launcher::Custom("wezterm start --cwd {} -- {cmd}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE));
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start", "--cwd", "/tmp/work", "--", CLAUDE]);
@@ -285,7 +295,7 @@ fn the_custom_command_puts_the_command_where_cmd_is() {
 #[test]
 fn the_command_of_a_custom_command_is_always_a_single_argument() {
     let launcher = Launcher::Custom("emu --cwd={} --command={cmd}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND));
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND), Placement::Tab);
 
     assert_eq!(program, "emu");
     assert_eq!(args, vec!["--cwd=/tmp/work".to_string(), format!("--command={QUOTED_COMMAND}")]);
@@ -299,9 +309,9 @@ fn the_command_of_a_custom_command_is_always_a_single_argument() {
 fn a_custom_command_with_no_cmd_placeholder_says_so_instead_of_swallowing_it() {
     let launcher = Launcher::Custom("kitty --directory {}".to_string());
 
-    assert_eq!(outcome_for(&launcher, Some(CLAUDE)), Opened::WithoutCommand);
+    assert!(!outcome_for(&launcher, Some(CLAUDE), Placement::Tab).ran_command);
 
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE));
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
     assert_eq!(program, "kitty");
     assert_eq!(args, vec!["--directory", "/tmp/work"], "the tab still opens where it was asked");
     assert!(
@@ -315,14 +325,17 @@ fn a_custom_command_with_no_cmd_placeholder_says_so_instead_of_swallowing_it() {
 #[test]
 fn a_command_that_lands_is_not_reported_as_lost() {
     for launcher in APPLESCRIPT_LAUNCHERS {
-        assert_eq!(outcome_for(&launcher, Some(CLAUDE)), Opened::Ran, "{launcher:?}");
-        assert_eq!(outcome_for(&launcher, None), Opened::Ran, "{launcher:?}");
+        assert!(outcome_for(&launcher, Some(CLAUDE), Placement::Tab).ran_command, "{launcher:?}");
+        assert!(outcome_for(&launcher, None, Placement::Tab).ran_command, "{launcher:?}");
     }
     let with_cmd = Launcher::Custom("kitty --directory {} -e {cmd}".to_string());
-    assert_eq!(outcome_for(&with_cmd, Some(CLAUDE)), Opened::Ran);
+    assert!(outcome_for(&with_cmd, Some(CLAUDE), Placement::Tab).ran_command);
 
     let without_cmd = Launcher::Custom("kitty --directory {}".to_string());
-    assert_eq!(outcome_for(&without_cmd, None), Opened::Ran, "no command, nothing to warn about");
+    assert!(
+        outcome_for(&without_cmd, None, Placement::Tab).ran_command,
+        "no command, nothing to warn about"
+    );
 }
 
 /// `open_here` is `run_here(dir, None)`, so what `t` sends is what this builds
@@ -337,7 +350,7 @@ fn with_nothing_to_run_the_tab_is_the_one_t_has_always_opened() {
         Launcher::Custom("wezterm start --cwd={} {cmd}".to_string()),
     ];
     for launcher in launchers {
-        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
         assert!(
             args.last().is_some_and(|a| a.ends_with("/tmp/work")),
@@ -359,7 +372,7 @@ fn with_nothing_to_run_the_tab_is_the_one_t_has_always_opened() {
 #[test]
 fn with_nothing_to_run_the_word_that_carried_the_command_goes_with_it() {
     let launcher = Launcher::Custom("wezterm start --cwd={} {cmd}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start", "--cwd=/tmp/work"]);
@@ -371,7 +384,180 @@ fn with_nothing_to_run_the_word_that_carried_the_command_goes_with_it() {
 #[test]
 fn a_folder_named_like_the_placeholders_is_still_just_a_folder() {
     let launcher = Launcher::Custom("wezterm start --cwd={} {cmd}".to_string());
-    let (_, args) = command_for(&launcher, Path::new("/tmp/{cmd}"), Some(CLAUDE));
+    let (_, args) = command_for(&launcher, Path::new("/tmp/{cmd}"), Some(CLAUDE), Placement::Tab);
 
     assert_eq!(args, vec!["start".to_string(), "--cwd=/tmp/{cmd}".to_string(), CLAUDE.to_string()]);
+}
+
+// --- And where it opens -----------------------------------------------------
+
+/// `l` and `j` are two different panes, and getting the wrong one is a mistake
+/// no assertion that only looked for the word `split` would catch: both
+/// constants would pass it with the same direction pasted into the two.
+#[test]
+fn each_direction_asks_ghostty_for_its_own_split_and_not_the_other() {
+    for (at, wanted, other) in SPLITS {
+        for run in [None, Some(CLAUDE)] {
+            let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), run, at);
+            let (script, _) = script_and_argv(&args);
+
+            assert_eq!(program, "osascript", "{at:?}");
+            assert!(
+                script.iter().any(|l| {
+                    l.contains("split (focused terminal of selected tab of front window)")
+                        && l.contains(wanted)
+                }),
+                "{at:?} with {run:?} has to split the pane in front and {wanted}: {script:?}"
+            );
+            assert!(
+                script.iter().all(|l| !l.contains(other)),
+                "{at:?} carries the other direction as well: {script:?}"
+            );
+        }
+    }
+}
+
+/// With no Ghostty window open there is no focused terminal to split, and the
+/// key was pressed all the same: a new window is the closest thing to what was
+/// asked for, and the command has to reach it too.
+#[test]
+fn a_split_with_nothing_to_split_falls_back_to_a_window() {
+    for (at, _, _) in SPLITS {
+        let (_, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), Some(CLAUDE), at);
+        let (script, _) = script_and_argv(&args);
+
+        assert!(script.iter().any(|l| l == "try"), "{at:?} has no way out of an empty desktop: {script:?}");
+        assert!(
+            script.iter().any(|l| l.starts_with("set w to new window") && l.contains("initial input")),
+            "the fallback window opens without the command it was asked to run: {script:?}"
+        );
+    }
+}
+
+/// `T` on a split leaves the new pane at a prompt, so nothing of the machinery
+/// that carries a command belongs in that script: reaching for an `item 2 of
+/// argv` that was never sent fails the whole thing, and everything `osascript`
+/// has to say about it goes to `/dev/null`.
+#[test]
+fn a_split_with_nothing_to_run_carries_no_command_machinery() {
+    for (at, _, _) in SPLITS {
+        let (_, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), None, at);
+
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("/tmp/work"),
+            "the folder is the last thing sent, with nothing behind it: {at:?} sends {args:?}"
+        );
+        assert!(
+            args.iter().all(|a| !a.contains("item 2 of argv") && !a.contains("initial input")),
+            "{at:?} asks for an argument nobody sent: {args:?}"
+        );
+    }
+}
+
+/// The property worth more than the others, asked of the scripts that are new:
+/// a split changes the line Ghostty is sent, never the way the folder rides.
+#[test]
+fn a_hostile_folder_name_does_not_get_into_the_applescript_of_a_split() {
+    for (at, _, _) in SPLITS {
+        for run in [None, Some(CLAUDE)] {
+            let (_, args) = command_for(&Launcher::Ghostty, Path::new(HOSTILE), run, at);
+            let (script, argv) = script_and_argv(&args);
+
+            assert_eq!(
+                argv.first().map(String::as_str),
+                Some(HOSTILE),
+                "whole and untouched, as the first argument: {at:?} with {run:?}"
+            );
+            assert!(
+                script.iter().all(|line| !line.contains("fm-pwned")),
+                "the folder name got into the script, where AppleScript would run it: {script:?}"
+            );
+            assert_eq!(
+                args.iter().filter(|a| a.contains("fm-pwned")).count(),
+                1,
+                "it appears once and only once, and as the argument: {args:?}"
+            );
+        }
+    }
+}
+
+/// The direction is the script's, the command is not: it travels as `item 2 of
+/// argv` exactly as it does into a tab, and the `return` that submits the line
+/// is put there by the script.
+#[test]
+fn ghostty_hands_the_command_of_a_split_over_as_its_own_argument() {
+    for (at, _, _) in SPLITS {
+        let (program, args) =
+            command_for(&Launcher::Ghostty, Path::new("/tmp/work"), Some(CLAUDE), at);
+        let (script, argv) = script_and_argv(&args);
+
+        assert_eq!(program, "osascript", "{at:?}");
+        assert_eq!(argv, ["/tmp/work", CLAUDE], "the folder first and the command second: {at:?}");
+        assert!(
+            script.iter().any(|l| l.contains("initial input:((item 2 of argv) & return)")),
+            "the `return` that runs the line is the script's, never the argument's: {script:?}"
+        );
+        assert!(
+            script.iter().all(|line| !line.contains("claude")),
+            "the command has no business inside the text of the script: {script:?}"
+        );
+    }
+}
+
+/// Ghostty is the one emulator whose split could be watched working on this
+/// machine, so it is the one that opens where it was asked whichever of the
+/// three was asked for, with nothing to warn about.
+#[test]
+fn ghostty_opens_where_it_was_asked_for_every_placement() {
+    for at in [Placement::Tab, Placement::SplitRight, Placement::SplitDown] {
+        assert!(outcome_for(&Launcher::Ghostty, Some(CLAUDE), at).as_placed, "{at:?}");
+        assert!(outcome_for(&Launcher::Ghostty, None, at).as_placed, "{at:?}");
+    }
+}
+
+/// iTerm2 announces `split vertically` in its dictionary and Terminal.app has
+/// nothing of the sort, but neither could be watched working here, and an
+/// AppleScript nobody has seen run does not go in: it was by measuring, not by
+/// reading, that Ghostty's `command:` turned out to close the tab without
+/// running anything. So a split asked of any of them is the tab they have
+/// always opened —the same command, argument for argument, not a new one that
+/// happens to look like it— and `as_placed` is what stops that from passing for
+/// what was asked.
+#[test]
+fn a_split_asked_of_a_launcher_that_cannot_split_is_the_tab_and_says_so() {
+    let launchers = [
+        Launcher::ITerm2,
+        Launcher::AppleTerminal,
+        Launcher::Custom("wezterm start --cwd {} -- {cmd}".to_string()),
+    ];
+    for launcher in launchers {
+        let tab = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
+        for (at, _, _) in SPLITS {
+            assert_eq!(
+                command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), at),
+                tab,
+                "{launcher:?} has no split to ask for, so {at:?} is its usual tab"
+            );
+            let opened = outcome_for(&launcher, Some(CLAUDE), at);
+            assert!(!opened.as_placed, "a tab is not where it was asked to open: {launcher:?} {at:?}");
+            assert!(
+                opened.ran_command,
+                "and the command did land, which is a separate answer: {launcher:?} {at:?}"
+            );
+        }
+    }
+}
+
+/// The case `Opened` stopped being an enum for: an `FM_TERMINAL` that says
+/// where the folder goes and nothing else, asked for a split with a command,
+/// fails at both at once. Neither piece of bad news may be the one that gets
+/// swallowed, and an enum would have had to pick.
+#[test]
+fn a_custom_command_asked_for_a_split_it_cannot_do_with_a_command_it_cannot_run_says_both() {
+    let launcher = Launcher::Custom("kitty --directory {}".to_string());
+    let opened = outcome_for(&launcher, Some(CLAUDE), Placement::SplitDown);
+
+    assert!(!opened.ran_command, "there is no {{cmd}} in the template, so the command never runs");
+    assert!(!opened.as_placed, "and kitty was never asked to split, so it came out a tab");
 }

@@ -140,6 +140,24 @@ pub const SIZE_MARGIN: usize = 10;
 pub const NEW_FILE_EXTENSIONS: [&str; 12] =
     ["md", "txt", "rs", "toml", "json", "yaml", "sh", "py", "js", "ts", "html", "css"];
 
+// --- Inline commands --------------------------------------------------------
+
+/// How many lines of a command's output are kept. Everything a `find /` writes
+/// neither fits in a modal nor is anybody going to read it there; what is left
+/// out gets counted and said, never dropped in silence.
+pub const COMMAND_OUTPUT_MAX_LINES: usize = 500;
+
+/// How many characters of a single line are kept. A minified bundle is one
+/// line a megabyte long: without this the report would wrap it over hundreds of
+/// rows and the box would eat the screen to show one line nobody can read.
+pub const COMMAND_LINE_MAX_CHARS: usize = 500;
+
+/// How often the thread running a command asks whether it has finished. It is
+/// a poll and not a `wait` on purpose: `wait` owns the child until it exits,
+/// and `Esc` has to be able to kill it while it is still running. Fifty
+/// milliseconds is below what anyone notices and costs one syscall each.
+pub const COMMAND_POLL: Duration = Duration::from_millis(50);
+
 // --- Claude Code ------------------------------------------------------------
 
 /// What the terminal tab opened by `C` runs. It is a constant and not a hard

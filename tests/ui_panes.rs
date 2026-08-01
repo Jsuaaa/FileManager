@@ -98,8 +98,8 @@ fn the_unreadable_folder_panel_does_not_overflow_at_any_width() {
 #[test]
 fn the_three_miller_columns_are_drawn_together_with_rounded_borders_and_the_names_inside() {
     let d = TempDir::new().unwrap();
-    fs::create_dir(d.path().join("carpeta")).unwrap();
-    fs::write(d.path().join("archivo.txt"), vec![b'x'; 82]).unwrap();
+    fs::create_dir(d.path().join("folder")).unwrap();
+    fs::write(d.path().join("file.txt"), vec![b'x'; 82]).unwrap();
 
     let (tx, _rx) = unbounded();
     let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
@@ -128,8 +128,8 @@ fn the_three_miller_columns_are_drawn_together_with_rounded_borders_and_the_name
         3,
         "the three columns end their rounded border on the same bottom row"
     );
-    assert!(whole.contains("carpeta"));
-    assert!(whole.contains("archivo.txt"));
+    assert!(whole.contains("folder"));
+    assert!(whole.contains("file.txt"));
     assert!(whole.contains("82 B"), "the size of the files is always shown");
 
     let cwd_name = d.path().file_name().unwrap().to_string_lossy().to_string();
@@ -278,8 +278,8 @@ fn no_terminal_width_overflows_a_row_or_causes_a_panic() {
     let d = TempDir::new().unwrap();
     let name = format!("{}.txt", "日".repeat(30));
     fs::write(d.path().join(&name), vec![b'x'; 5]).unwrap();
-    fs::write(d.path().join("archivo.txt"), vec![b'x'; 82]).unwrap();
-    fs::create_dir(d.path().join("carpeta")).unwrap();
+    fs::write(d.path().join("file.txt"), vec![b'x'; 82]).unwrap();
+    fs::create_dir(d.path().join("folder")).unwrap();
 
     // From extremely narrow widths to generous ones: at none of them must a
     // row overflow nor the arithmetic in `panes.rs` panic.

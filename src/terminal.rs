@@ -1,9 +1,10 @@
-//! Opening a terminal tab on a given folder, with or without a command
-//! running in it.
+//! Opening a terminal on a given folder —a tab, or a split of the pane already
+//! there— with or without a command running in it.
 //!
 //! This does not belong in `fs/`: nothing here touches the file system. It is
-//! the one place that knows how to ask each terminal emulator for a new tab,
-//! which is a question with a different answer per emulator and per platform.
+//! the one place that knows how to ask each terminal emulator for a new
+//! terminal, which is a question with a different answer per emulator and per
+//! platform, and one that not every emulator can answer in full.
 //!
 //! The split is deliberate: [`detect`], [`command_for`] and [`outcome_for`]
 //! are pure and get tested, and only [`run_here`] spawns anything. A suite
@@ -58,6 +59,95 @@ const GHOSTTY_RUN_SCRIPT: &[&str] = &[
     "activate",
     "try",
     "set t to new tab in (front window) with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}",
+    "on error",
+    "set w to new window with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}",
+    "end try",
+    "end tell",
+    "end run",
+];
+
+/// Splitting the pane that is already there, which is how one works with
+/// Claude Code beside the file manager. Measured on a real Ghostty on
+/// 2026-08-01 —the pane came up beside the one in front, in the folder that
+/// arrived as an argument, with the command running inside it— and not read out
+/// of the dictionary: this file only carries AppleScript somebody has watched
+/// work.
+///
+/// `focused terminal of selected tab of front window` is the long way round on
+/// purpose. Every terminal has a stable `id` in the dictionary, but
+/// `first terminal whose id is "…"` does not resolve —error -1719— so the only
+/// way to name one is to walk down from the window in front, which is anyway
+/// the one whoever pressed the key is looking at.
+///
+/// The direction is written into the script, and that is the whole reason
+/// there are four of these instead of one with a hole in it: `right` and `down`
+/// are AppleScript keywords —Ghostty declares them as an enumeration of its
+/// own— and a keyword cannot arrive as `item 3 of argv`, because an argument is
+/// text and text is not a keyword. What keeps that from being the very
+/// concatenation the rest of this file goes out of its way to avoid is where
+/// those two words come from: [`Placement`], a closed enum of the program that
+/// nothing read off the disk can reach. The folder and the command still travel
+/// as arguments, exactly as everywhere else.
+///
+/// The `try` covers the one case where the first line cannot work: with no
+/// window open there is no terminal to split, and a new window is the closest
+/// thing to what was asked for. Same shape, same reason, as [`GHOSTTY_SCRIPT`].
+const GHOSTTY_SPLIT_RIGHT_SCRIPT: &[&str] = &[
+    "on run argv",
+    "tell application \"Ghostty\"",
+    "activate",
+    "try",
+    "set s to split (focused terminal of selected tab of front window) direction right with configuration {initial working directory:(item 1 of argv)}",
+    "on error",
+    "set w to new window with configuration {initial working directory:(item 1 of argv)}",
+    "end try",
+    "end tell",
+    "end run",
+];
+
+/// The split to the right with something running in it, which is the shape the
+/// recipe was verified in. `initial input` and the `return` that submits it are
+/// the script's, and the command is `item 2 of argv`: the same arrangement, and
+/// for the same measured reasons, as [`GHOSTTY_RUN_SCRIPT`]. The fallback
+/// window carries the command too — asking for a split with no Ghostty window
+/// open still means "run this".
+const GHOSTTY_SPLIT_RIGHT_RUN_SCRIPT: &[&str] = &[
+    "on run argv",
+    "tell application \"Ghostty\"",
+    "activate",
+    "try",
+    "set s to split (focused terminal of selected tab of front window) direction right with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}",
+    "on error",
+    "set w to new window with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}",
+    "end try",
+    "end tell",
+    "end run",
+];
+
+/// The split below, which is what `j` asks for. Word for word
+/// [`GHOSTTY_SPLIT_RIGHT_SCRIPT`] with the one keyword that cannot travel as an
+/// argument changed.
+const GHOSTTY_SPLIT_DOWN_SCRIPT: &[&str] = &[
+    "on run argv",
+    "tell application \"Ghostty\"",
+    "activate",
+    "try",
+    "set s to split (focused terminal of selected tab of front window) direction down with configuration {initial working directory:(item 1 of argv)}",
+    "on error",
+    "set w to new window with configuration {initial working directory:(item 1 of argv)}",
+    "end try",
+    "end tell",
+    "end run",
+];
+
+/// The split below with something running in it: [`GHOSTTY_SPLIT_RIGHT_RUN_SCRIPT`]
+/// with the direction changed, and nothing else.
+const GHOSTTY_SPLIT_DOWN_RUN_SCRIPT: &[&str] = &[
+    "on run argv",
+    "tell application \"Ghostty\"",
+    "activate",
+    "try",
+    "set s to split (focused terminal of selected tab of front window) direction down with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}",
     "on error",
     "set w to new window with configuration {initial working directory:(item 1 of argv), initial input:((item 2 of argv) & return)}",
     "end try",
@@ -135,6 +225,22 @@ const FOLDER_PLACEHOLDER: &str = "{}";
 /// silence, hence [`Opened::WithoutCommand`].
 const COMMAND_PLACEHOLDER: &str = "{cmd}";
 
+/// Where the terminal opens. It is what the dialog `T` and `C` put up asks,
+/// and the reason it is asked at all: working with Claude Code beside the file
+/// manager means a split of the tab that is already open, not a tab that
+/// covers it.
+///
+/// The two directions are the ones the program navigates with —`l` goes right
+/// and `j` goes down everywhere else in it— so there is no second vocabulary
+/// to learn. Left and up are not here because nobody asked for them: the
+/// window manager is Ghostty's, not this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Tab,
+    SplitRight,
+    SplitDown,
+}
+
 /// How this machine is asked for a new terminal tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launcher {
@@ -180,20 +286,34 @@ pub fn detect(fm_terminal: Option<&str>, term_program: Option<&str>) -> Option<L
     }
 }
 
-/// The command that opens a tab on `dir` and runs `run` in it, as program plus
-/// arguments, without running it. It is a separate function because it is the
-/// part worth testing: that the path travels as an argument and never
-/// concatenated into the script is what keeps a folder named
-/// `a" & (do shell script "…") & "b` from executing anything.
+/// The command that opens a terminal on `dir` where `at` says, with `run` going
+/// in it, as program plus arguments and without running any of it. It is a
+/// separate function because it is the part worth testing: that the path
+/// travels as an argument and never concatenated into the script is what keeps
+/// a folder named `a" & (do shell script "…") & "b` from executing anything.
 ///
 /// Each emulator has one script per case rather than one script with holes in
 /// it: what gets sent is then readable in full, right here, and nothing about
 /// the tab that `t` has always opened changes when `run` is `None`.
-pub fn command_for(launcher: &Launcher, dir: &Path, run: Option<&str>) -> (String, Vec<String>) {
+pub fn command_for(
+    launcher: &Launcher,
+    dir: &Path,
+    run: Option<&str>,
+    at: Placement,
+) -> (String, Vec<String>) {
     let folder = dir.to_string_lossy().to_string();
     match (launcher, run) {
-        (Launcher::Ghostty, None) => osascript(GHOSTTY_SCRIPT, folder, None),
-        (Launcher::Ghostty, Some(command)) => osascript(GHOSTTY_RUN_SCRIPT, folder, Some(command)),
+        (Launcher::Ghostty, run) => osascript(ghostty_script(at, run), folder, run),
+        // The other three take no notice of `at` and open the tab they have
+        // always opened. iTerm2 does announce `split vertically` in its
+        // dictionary, but there is no iTerm2 on this machine to watch it work,
+        // and this file does not carry a recipe nobody has seen run: it was by
+        // measuring, and not by reading, that Ghostty's `command:` turned out
+        // to close the tab without running anything. A tab is not what was
+        // asked for, so `outcome_for` answers `as_placed: false` and the toast
+        // says so, which is the same way of not keeping quiet that an
+        // `FM_TERMINAL` with no `{cmd}` already gets. The day someone can
+        // verify iTerm2, the hole is right here.
         (Launcher::ITerm2, None) => osascript(ITERM2_SCRIPT, folder, None),
         (Launcher::ITerm2, Some(command)) => osascript(ITERM2_RUN_SCRIPT, folder, Some(command)),
         (Launcher::AppleTerminal, None) => osascript(APPLE_TERMINAL_SCRIPT, folder, None),
@@ -201,6 +321,22 @@ pub fn command_for(launcher: &Launcher, dir: &Path, run: Option<&str>) -> (Strin
             osascript(APPLE_TERMINAL_RUN_SCRIPT, folder, Some(command))
         }
         (Launcher::Custom(template), run) => custom(template, folder, run),
+    }
+}
+
+/// Which of Ghostty's six scripts to send: where the terminal goes, and whether
+/// there is anything to run in it. Six texts and not one assembled here for the
+/// reason written on [`GHOSTTY_SPLIT_RIGHT_SCRIPT`] —the direction is a keyword
+/// and cannot be an argument— and the choice is a `match` over a closed enum so
+/// that adding a placement without writing its script does not compile.
+fn ghostty_script(at: Placement, run: Option<&str>) -> &'static [&'static str] {
+    match (at, run) {
+        (Placement::Tab, None) => GHOSTTY_SCRIPT,
+        (Placement::Tab, Some(_)) => GHOSTTY_RUN_SCRIPT,
+        (Placement::SplitRight, None) => GHOSTTY_SPLIT_RIGHT_SCRIPT,
+        (Placement::SplitRight, Some(_)) => GHOSTTY_SPLIT_RIGHT_RUN_SCRIPT,
+        (Placement::SplitDown, None) => GHOSTTY_SPLIT_DOWN_SCRIPT,
+        (Placement::SplitDown, Some(_)) => GHOSTTY_SPLIT_DOWN_RUN_SCRIPT,
     }
 }
 
@@ -281,30 +417,42 @@ fn expand(word: &str, folder: &str, command: &str) -> String {
     out
 }
 
-/// What came of asking for a tab.
+/// What came of asking for a terminal. Two answers and not one, because two
+/// independent things can come out half right and neither of them may be the
+/// one that gets swallowed: an `FM_TERMINAL` with no `{cmd}` that is asked for
+/// a split fails at both at once, and an enum would have had to pick which one
+/// to keep quiet about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Opened {
-    /// The tab opened, and the command —if there was one— went with it.
-    Ran,
-    /// The tab opened, but there was nowhere to put the command: an
-    /// `FM_TERMINAL` without `{cmd}` says where the folder goes and nothing
-    /// else. It is not a failure —the tab is there— but it cannot be silent
-    /// either: whoever pressed the key is waiting for a session that never
-    /// started.
-    WithoutCommand,
+pub struct Opened {
+    /// The command went with it, or there was none to lose. `false` is an
+    /// `FM_TERMINAL` that says where the folder goes and nothing else: the tab
+    /// is there, so it is not a failure, but staying quiet would leave whoever
+    /// pressed the key waiting for a session that never started.
+    pub ran_command: bool,
+    /// It opened where it was asked to. `false` is a split that came out a
+    /// tab, which is what every launcher that cannot split answers.
+    pub as_placed: bool,
 }
 
-/// What [`run_here`] will report if the tab opens, worked out without spawning
-/// anything so that it can be tested. The three known emulators always have
-/// somewhere to put a command; an `FM_TERMINAL` only has one if it says where
-/// with `{cmd}`.
-pub fn outcome_for(launcher: &Launcher, run: Option<&str>) -> Opened {
-    match launcher {
-        Launcher::Custom(template) if run.is_some() && !takes_command(template) => {
-            Opened::WithoutCommand
-        }
-        _ => Opened::Ran,
-    }
+/// What [`run_here`] will report if the terminal opens, worked out without
+/// spawning anything so that it can be tested. The three known emulators always
+/// have somewhere to put a command; an `FM_TERMINAL` only has one if it says
+/// where with `{cmd}`.
+///
+/// The two answers are worked out apart because they fail apart: an
+/// `FM_TERMINAL` with no `{cmd}` asked for a split loses the command *and*
+/// comes out a tab, and whoever pressed the key needs to be told both.
+pub fn outcome_for(launcher: &Launcher, run: Option<&str>, at: Placement) -> Opened {
+    let ran_command = match launcher {
+        Launcher::Custom(template) => run.is_none() || takes_command(template),
+        _ => true,
+    };
+    // A tab always lands where it was asked for; a split only does in Ghostty,
+    // which is the one emulator whose recipe could be verified on this machine.
+    // Anywhere else the split comes out a tab, and saying it opened as asked
+    // would be a lie the toast then repeats.
+    let as_placed = at == Placement::Tab || matches!(launcher, Launcher::Ghostty);
+    Opened { ran_command, as_placed }
 }
 
 /// Whether an `FM_TERMINAL` template says where the command goes. It asks the
@@ -314,12 +462,12 @@ fn takes_command(template: &str) -> bool {
     template.split_whitespace().skip(1).any(|w| w.contains(COMMAND_PLACEHOLDER))
 }
 
-/// Opens a terminal tab on `dir` and runs `run` in it, if there is anything to
-/// run. Returns the reason on failure so the caller can put it in a toast: not
-/// being able to open a terminal is an inconvenience, never a reason to take
-/// down a file manager. Succeeding is not always the end of the story either,
-/// which is what [`Opened`] is for.
-pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
+/// Opens a terminal on `dir` where `at` says and runs `run` in it, if there is
+/// anything to run. Returns the reason on failure so the caller can put it in a
+/// toast: not being able to open a terminal is an inconvenience, never a reason
+/// to take down a file manager. Succeeding is not always the end of the story
+/// either, which is what [`Opened`] is for.
+pub fn run_here(dir: &Path, run: Option<&str>, at: Placement) -> Result<Opened, String> {
     let fm_terminal = std::env::var("FM_TERMINAL").ok();
     let term_program = std::env::var("TERM_PROGRAM").ok();
     let launcher = detect(fm_terminal.as_deref(), term_program.as_deref()).ok_or_else(|| {
@@ -328,7 +476,7 @@ pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
             term_program.as_deref().unwrap_or("TERM_PROGRAM is not set"),
         )
     })?;
-    let (program, args) = command_for(&launcher, dir, run);
+    let (program, args) = command_for(&launcher, dir, run, at);
 
     // The three streams go to /dev/null: the child inherits ours, and ours is
     // the alternate screen with the interface drawn on it. One line of
@@ -350,14 +498,15 @@ pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| outcome_for(&launcher, run))
+        .map(|_| outcome_for(&launcher, run, at))
         .map_err(|e| format!("{program}: {e}"))
 }
 
 /// Opens a terminal tab on `dir` with nothing running in it, which is what `t`
-/// has always done: [`run_here`] with no command, down to the last argument.
-/// It stays as its own function because there is no second outcome to report
-/// when there was no command to lose.
+/// used to do and `T` does now: [`run_here`] with no command and in a tab, down
+/// to the last argument. It stays as its own function because there is nothing
+/// to report back when there was neither a command to lose nor a split to fail
+/// at.
 pub fn open_here(dir: &Path) -> Result<(), String> {
-    run_here(dir, None).map(|_| ())
+    run_here(dir, None, Placement::Tab).map(|_| ())
 }

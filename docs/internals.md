@@ -84,13 +84,39 @@ sin acordarse de cómo se escribía.
 
 ## Una terminal en la carpeta que estás mirando
 
-`t` abre una pestaña de terminal en la carpeta de la columna central. Con
-Ghostty se hace por AppleScript, que es lo único que consigue una pestaña
+`T` abre una terminal en la carpeta de la columna central y `C` la abre con
+Claude Code corriendo dentro. Ninguna de las dos decide sola dónde: las dos
+levantan el mismo cuadro de una tecla —`t` pestaña, `l` split a la derecha,
+`j` split abajo— porque trabajar con Claude al lado del gestor es partir el
+panel que ya está, no taparlo con una pestaña. Las direcciones son las de
+`hjkl`, que es la gramática que la aplicación ya usa en todas partes.
+
+Con Ghostty se hace por AppleScript, que es lo único que consigue una pestaña
 **en la ventana que ya está abierta**: `open -a Ghostty <dir>` se limita a
 traer la aplicación al frente, y `ghostty +new-window` contesta que no está
 soportado en macOS. La ruta viaja como argumento del script y nunca dentro
 de su texto, así que una carpeta cuyo nombre lleve comillas y un
 `do shell script` incrustado es un dato, y un dato no se ejecuta.
+
+Los splits son de Ghostty y de nadie más, y no por capricho: su diccionario
+declara `split <terminal> direction right|down with configuration {…}`, y esa
+receta está **medida contra un Ghostty en marcha**, abriendo paneles de verdad
+y comprobando que el comando se ejecutaba dentro. iTerm2 anuncia `split
+vertically` en el suyo, pero aquí no hay dónde comprobarlo, y este repositorio
+ya aprendió por qué eso importa: `command:` parecía lo correcto leyendo el
+diccionario y cerraba la pestaña sin ejecutar nada. Así que pedirle un split a
+iTerm2, a Terminal.app o a un `FM_TERMINAL` abre una pestaña **y lo dice**.
+
+Ahí está el motivo de que `Opened` sea un struct de dos campos en vez de un
+enum: que el comando llegara y que se abriera donde se pidió son dos respuestas
+independientes, y un `FM_TERMINAL` sin `{cmd}` al que se le pide un split falla
+en las dos a la vez. Con un enum habría que callarse una de ellas.
+
+Y de que haya cuatro constantes de script para los splits en lugar de una con
+un hueco: `right` y `down` son palabras clave de AppleScript, no cadenas, y una
+palabra clave no puede llegar como `item 3 of argv`. Que salgan de `Placement`
+—un enum cerrado del programa, no algo leído del disco— es lo que hace que eso
+no sea la concatenación que el resto del archivo evita.
 
 iTerm2 y Terminal.app se reconocen por el mismo camino, leyendo
 `TERM_PROGRAM`. Con Terminal.app sale una ventana y no una pestaña: sus
@@ -112,6 +138,63 @@ comando sin `{}` recibe la carpeta al final. Y si no se reconoce la terminal,
 `fm` lo dice en un aviso que nombra `FM_TERMINAL` y sigue funcionando: no
 poder abrir una pestaña es una molestia, nunca un motivo para tumbar un gestor
 de archivos.
+
+## Un comando sin salir de la aplicación
+
+`t` ya no abre nada: pide un comando y lo ejecuta en la carpeta de la columna
+central. Es la tecla que más se usa y por eso es la minúscula; la pestaña de
+terminal se mudó a `T`.
+
+**Cumple la invariante, y merece la pena decir por qué.** «Nada toca el disco
+sin un diálogo aceptado» sigue en pie: un `rm -rf` escrito ahí llega a
+`Command::spawn` desde `App::confirm`, igual que un borrado permanente, y solo
+tras un `Enter` sobre el modal. Lo que cambia es que aquí el texto del diálogo
+**es** la acción — no hay resumen que leer, porque lo que se lee es el comando
+tal cual se va a ejecutar.
+
+Corre con `$SHELL -lc`. `-l` y no `-i` porque una shell interactiva lee el
+`.zshrc`, que es donde la gente imprime banners, y esos banners aparecerían en
+el informe como si los hubiera escrito el comando.
+
+Lo que `-l` trae **y lo que no**, medido con `env -i` y no desde una shell que
+ya lo tenía todo heredado —el primer intento se midió así y dio un falso
+positivo—:
+
+```
+env -i HOME=$HOME /bin/zsh -lc 'command -v claude'   → no lo encuentra
+env -i HOME=$HOME /bin/zsh -ic 'command -v claude'   → ~/.local/bin/claude
+```
+
+O sea: `-l` trae `/etc/paths` y `.zprofile` —Homebrew, cargo, el sistema—, que
+es exactamente lo que le falta a un `fm` abierto desde el escritorio con el
+`PATH` pelado de una aplicación con ventana. Lo que no trae es lo que añade una
+línea del `.zshrc`: un `mise activate`, un `nvm`. Así que una herramienta que
+llegue por ahí no está, igual que no están los alias ni las funciones, y sin
+terminal interactiva tampoco funcionan `vim` ni `top`. Para todo eso están `T`
+y `C`, que abren una shell de verdad.
+
+**Se cancela con `Esc`, y no hay tope de tiempo.** Un tope fijo tendría que
+acertar con un número que mata builds legítimos; no tenerlo y no poder cancelar
+dejaría la aplicación colgada de un `sleep 1000`. Mientras corre hay un spinner
+—no una barra de progreso: una shell no dice cuánto le queda— y el hijo se
+guarda tras un `Mutex` para que la tecla pueda alcanzarlo. Por eso el hilo que
+espera hace `try_wait` en bucle en vez de `wait`: un `wait` se queda con el hijo
+hasta que termine solo, que es justo lo contrario de lo que se quiere.
+
+Lo que `Esc` mata es la shell, no a sus nietos: un `npm install` que ya había
+lanzado su propio árbol puede dejar procesos vivos. Matar el grupo entero pide
+`libc::kill(-pgid)` y un bloque `unsafe`, y este repositorio no tiene ninguno.
+Queda escrito aquí y en el README, que es lo contrario de que se descubra por
+sorpresa.
+
+La salida se recoge por dos tuberías y se muestra stdout primero y stderr
+detrás, sin entrelazar: hacerlo de verdad pide un pty o duplicar un descriptor,
+y concatenar ` 2>&1` al comando cambiaría lo que se escribió (`a && b 2>&1` solo
+redirige `b`). Se recorta por líneas y por ancho de línea, y cuando recorta lo
+dice: una salida cortada en silencio se lee igual que una completa. Un comando
+que termina bien y no escribe nada no abre ningún cuadro —abrir uno vacío
+después de un `chmod +x` es ruido—, pero la carpeta se relee igual, porque el
+comando ha podido cambiarla.
 
 ## Los diálogos, y por qué son la razón de ser de la aplicación
 
