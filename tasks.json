@@ -19,31 +19,41 @@
     "terminal": "Ghostty (TERM_PROGRAM=ghostty), con diccionario AppleScript propio en /Applications/Ghostty.app/Contents/Resources/Ghostty.sdef",
     "ghostty_split": "`split (focused terminal of selected tab of front window) direction right with configuration {initial working directory:…, initial input:…}` crea el panel Y ejecuta el comando dentro. Probado abriendo uno de verdad. `direction` es palabra clave de AppleScript: no puede viajar por argv.",
     "ghostty_terminal_lookup": "`first terminal whose id is \"…\"` NO resuelve (error -1719). Para recorrerlos hay que anidar: `repeat with w in windows / repeat with t in terminals of w`.",
-    "login_shell": "`$SHELL -lc` sí encuentra ~/.local/bin/claude; sin `-l`, no. SHELL es /bin/zsh en esta máquina.",
+    "login_shell": "CORREGIDO durante la ola B: el dato original («`$SHELL -lc` encuentra ~/.local/bin/claude») era falso, medido desde una shell que ya traía ese PATH heredado. Con `env -i HOME=$HOME /bin/zsh -lc 'command -v claude'` NO lo encuentra, y con `-ic` sí: ese directorio lo pone un `mise activate` del .zshrc. `-l` trae /etc/paths y .zprofile, que es lo que le falta a un fm lanzado desde el escritorio, y sigue siendo la elección correcta por ese motivo. SHELL es /bin/zsh en esta máquina.",
     "help_box": "El cuadro de `?` ocupa 20 líneas lógicas y en 90x25 caben 21. La fila nueva de APP es la última que cabe: dos más y «q ^c quit» se sale sin avisar."
   },
   "waves": [
     {
       "id": "A",
-      "tasks": [1],
+      "tasks": [
+        1
+      ],
       "parallel": false,
       "note": "Andamiaje. Lo hace el orquestador para que la ola B no comparta ni un archivo y siga todo en verde."
     },
     {
       "id": "B",
-      "tasks": [2, 3, 4],
+      "tasks": [
+        2,
+        3,
+        4
+      ],
       "parallel": true,
       "note": "Los dos módulos de sistema y el dibujo de los modales. Archivos disjuntos, worktrees separados. El de interfaz solo necesita los tipos, que la ola A ya dejó puestos."
     },
     {
       "id": "C",
-      "tasks": [5],
+      "tasks": [
+        5
+      ],
       "parallel": false,
       "note": "Las teclas y el ciclo de vida del comando. Depende de que B haya rellenado los cuerpos de command:: y terminal::."
     },
     {
       "id": "D",
-      "tasks": [6],
+      "tasks": [
+        6
+      ],
       "parallel": false,
       "note": "Documentación, end-to-end sobre el binario de release y cierre."
     }
@@ -56,10 +66,12 @@
       "parallel": false,
       "depends_on": [],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "owner": "orquestador",
       "files": {
-        "create": ["src/command.rs"],
+        "create": [
+          "src/command.rs"
+        ],
         "modify": [
           "src/lib.rs",
           "src/config.rs",
@@ -85,19 +97,28 @@
         "tests/terminal.rs: los 22 tests actuales adaptados a la firma nueva, sin añadir ninguno todavía.",
         "Al terminar, cargo test y cargo clippy --all-targets -- -D warnings en verde."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 2,
       "title": "Ejecutar un comando de shell y recoger su salida",
       "wave": "B",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [
+        1
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "create": ["tests/command.rs"],
-        "modify": ["src/command.rs"]
+        "create": [
+          "tests/command.rs"
+        ],
+        "modify": [
+          "src/command.rs"
+        ]
       },
       "produces": "`command::spawn` y `command::collect` funcionando y probados ejecutando comandos de verdad, con los topes de salida aplicados y dichos.",
       "detalle": [
@@ -110,18 +131,26 @@
         "Verifica por mutación al menos el test de los topes: si quitas el recorte, tiene que fallar.",
         "NO toques ningún otro archivo: src/terminal.rs es de la tarea 3, src/ui/** de la 4 y src/app/** de la 5."
       ],
-      "verify": ["cargo test --test command", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test command",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 3,
       "title": "Splits de Ghostty: pestaña, derecha o abajo",
       "wave": "B",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [
+        1
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "modify": ["src/terminal.rs", "tests/terminal.rs"]
+        "modify": [
+          "src/terminal.rs",
+          "tests/terminal.rs"
+        ]
       },
       "produces": "`terminal::run_here(dir, cmd, Placement::…)` construyendo el AppleScript correcto para cada destino, y diciendo la verdad cuando el launcher no sabe hacer splits.",
       "detalle": [
@@ -134,18 +163,26 @@
         "Tests: los 22 que ya hay siguen pasando; que cada dirección produce su script y no el de la otra; que la carpeta hostil `a\" & (do shell script \"…\") & \"b` sigue sin colarse en el AppleScript de un split, con comando y sin él; que pedir un split a iTerm2, a Terminal.app y a un FM_TERMINAL devuelve el script de pestaña y `as_placed: false`; que un Ghostty con split y comando deja el comando como argumento aparte.",
         "NO toques src/app/**, src/ui/**, src/command.rs ni src/config.rs."
       ],
-      "verify": ["cargo test --test terminal", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test terminal",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 4,
       "title": "Los dos modales nuevos y la fila nueva del cuadro de atajos",
       "wave": "B",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [
+        1
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "modify": ["src/ui/modal.rs", "tests/ui_modal.rs"]
+        "modify": [
+          "src/ui/modal.rs",
+          "tests/ui_modal.rs"
+        ]
       },
       "produces": "`Modal::Choice` y `Modal::Running` dibujados, y el cuadro de `?` con la tecla nueva sin que ninguna fila se salga.",
       "detalle": [
@@ -157,16 +194,24 @@
         "Tests en tests/ui_modal.rs: que los dos modales nuevos se dibujan con lo que llevan dentro; que un comando larguísimo no hace crecer el cuadro; que las teclas t, T y C aparecen en la ayuda con su texto; y que el test que mide fila a fila sigue cubriendo la fila nueva.",
         "NO toques src/app/**, src/command.rs, src/terminal.rs ni src/config.rs."
       ],
-      "verify": ["cargo test --test ui_modal", "cargo test ui::", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test ui_modal",
+        "cargo test ui::",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 5,
       "title": "Las tres teclas: «t» comando inline, «T» terminal y «C» Claude, las dos últimas con destino",
       "wave": "C",
       "parallel": false,
-      "depends_on": [2, 3, 4],
+      "depends_on": [
+        2,
+        3,
+        4
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
         "modify": [
           "src/app/keys.rs",
@@ -188,19 +233,30 @@
         "El flag `spawn_terminal` sigue apagando `T` y `C` en la suite. El comando inline NO va detrás de ese flag: no abre ninguna ventana en el escritorio de quien ejecuta la suite, y poder ejecutar un `echo` de verdad es lo que hace que estos tests miren algo.",
         "NO toques src/ui/**, src/terminal.rs, src/command.rs ni src/config.rs."
       ],
-      "verify": ["cargo test --test operations", "cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test operations",
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 6,
       "title": "Documentación, end-to-end y cierre",
       "wave": "D",
       "parallel": false,
-      "depends_on": [5],
+      "depends_on": [
+        5
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "owner": "orquestador",
       "files": {
-        "modify": ["README.md", "docs/context/README.md", "docs/internals.md", "tasks.json"]
+        "modify": [
+          "README.md",
+          "docs/context/README.md",
+          "docs/internals.md",
+          "tasks.json"
+        ]
       },
       "produces": "Suite verde, clippy limpio, binario de release ejercitado de verdad y documentación al día.",
       "detalle": [
@@ -211,7 +267,38 @@
         "docs/context/README.md y docs/internals.md en español: la tabla de archivos y líneas, las decisiones no obvias (por qué $SHELL -lc, por qué cuatro constantes de script y no una con un hueco, por qué Opened pasó a struct, por qué el spinner cuenta frames en el modal) y la tabla de cobertura.",
         "Dejar tasks.json con todas las tareas en done y el bloque de resultado."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
+      "verify": [
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo build --release"
+      ]
     }
-  ]
+  ],
+  "completed": "2026-08-01",
+  "result": {
+    "tests": "262 pasando, 3 ignorados (eran 214 y 3)",
+    "clippy": "limpio con --all-targets -- -D warnings",
+    "release": "compila",
+    "e2e": [
+      "Vive en el repositorio, en `tests/e2e/`: un script de expect que teclea sobre un pty propio y un mini emulador que reconstruye la pantalla. 10 comprobaciones, todas en verde sobre el binario de release.",
+      "Verificado por mutación: mutar el título del diálogo tumba 1 comprobación; desconectar la tecla `t` tumba 5; restaurado, 10 de 10.",
+      "A mano, porque abre ventanas: `T`→`l` dejó un panel a la derecha en la carpeta pedida; `C`→`j` uno debajo con un proceso `claude` vivo y el panel titulado «claude». Los dos cerrados después, con el recuento de paneles de Ghostty igual que antes (7)."
+    ],
+    "hallazgos": [
+      "La TUI real SÍ se puede pilotar desde fuera, y estaba anotado como imposible desde dos ramas atrás. Faltaba `set stty_init \"rows N cols M\"` ANTES del spawn: sin tamaño de pty, ratatui calcula un área vacía y no dibuja ni un byte, y el volcado sale de cero bytes sin ningún error que lo explique.",
+      "Y una segunda trampa detrás: buscar texto en el flujo en bruto falla porque ratatui redibuja por diferencias, así que hay que aplicar los posicionamientos y reconstruir la rejilla para leer lo que de verdad se ve.",
+      "El dato de que `$SHELL -lc` encuentra `claude` era FALSO: la medición que lo confirmaba se hizo desde una shell que ya traía ese PATH heredado. Con `env -i`, `-lc` no lo encuentra y `-ic` sí; `~/.local/bin` llega por un `mise activate` del `.zshrc`. `-l` sigue siendo la elección correcta, pero por otro motivo, y el límite está documentado en README, docs/ y el propio spec.",
+      "Esperar a que cierren las dos tuberías después de un `Esc` cuelga de verdad: un `sleep` nieto las mantiene abiertas, medido en 29,74 s con el cuadro «Running» puesto. La espera vuelve en cuanto el hijo sale y hay cancelación.",
+      "El cuadro de atajos se quedó con margen CERO en 90x25: 21 filas de 21. Hay un test nuevo que falla con los dos números en la cara, así que la próxima fila tendrá que sustituir a otra.",
+      "`--help` prometía que `t` abría una terminal y siguió prometiéndolo después de que dejara de hacerlo. Corregido, y con un test que vigila esa frase: una tecla nombrada en `--help` es una promesa."
+    ],
+    "extras": [
+      "Se saldó la deuda de idioma que arrastraban `tests/ui_panes.rs` y `tests/ui_modal.rs` («carpeta», «archivo.txt» como datos de test), anotada como pendiente en la rama anterior.",
+      "El README estaba desactualizado respecto de la rama anterior: le faltaban `A`, `y`, `C` y `FM_CLAUDE`. Al día."
+    ],
+    "pendiente": [
+      "El end-to-end se ejecuta a mano: necesita binario de release y `expect`, así que no es un `cargo test`. Colgarlo de un `#[test] #[ignore]` queda anotado en docs/context §10.",
+      "`Esc` mata la shell y no a sus nietos. Matar el grupo pide `libc::kill(-pgid)` y el primer bloque `unsafe` del repositorio: es una decisión, no un retoque, y también queda en §10."
+    ]
+  }
 }

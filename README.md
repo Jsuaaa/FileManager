@@ -59,9 +59,17 @@ remember.
   everywhere else.
 - **Create files and folders from one key.** `a` asks for a name, and the name
   decides: `notes.md` makes a file, `docs/` makes a folder, `docs/notes.md`
-  makes both. `Tab` cycles the common extensions.
-- **A terminal tab wherever you are.** `t` opens one in the folder you are
-  looking at.
+  makes both. `A` goes straight to a folder. `Tab` cycles the common
+  extensions.
+- **Run a command without leaving.** `t` asks for one, runs it in the folder you
+  are looking at and brings the output back into a scrollable box. `Esc` kills
+  it while it runs, and the listing is reread afterwards, so what the command
+  changed is on screen the moment it finishes.
+- **A terminal wherever you are, in a tab or beside you.** `T` opens one in the
+  folder you are looking at and `C` opens one with Claude Code already running.
+  Both ask where first: a new tab, a split to the right, or a split below.
+- **Copies to the system clipboard.** `y` puts the selection on the pasteboard
+  as real files, so ⌘V pastes them in Finder or anywhere else.
 - **Sends deletions to the system Trash** by default. Bypassing it is a
   separate, louder key.
 - **A preview column that reads what it finds**: the first lines of a text
@@ -82,8 +90,10 @@ and the library are both `fm`.)
 
 Developed and tested on **macOS**. It should build on Linux — nothing here
 depends on more than Unix permissions and symlinks — but it is not tested
-there, and the terminal detection behind `t` knows only about macOS terminals;
-elsewhere, set `FM_TERMINAL` (see below). **Windows is not supported.**
+there, and the terminal detection behind `T` and `C` knows only about macOS
+terminals; elsewhere, set `FM_TERMINAL` (see below). Copying to the system
+clipboard with `y` is macOS-only for the same reason. **Windows is not
+supported.**
 
 ## Usage
 
@@ -99,11 +109,13 @@ renders correctly in any font with no setup. With `--icons`, folders and the
 common file types (Rust, TOML/YAML/JSON, Markdown, images, archives) use Nerd
 Font glyphs — which means you need one installed and selected in your terminal.
 
-Two environment variables cover what depends on which terminal you are running:
+Three environment variables cover what depends on which terminal you are
+running:
 
 | Variable | What it does |
 |---|---|
-| `FM_TERMINAL` | The command `t` runs to open a terminal, with `{}` standing for the folder — e.g. `FM_TERMINAL='wezterm start --cwd {}'`. Overrides the terminal detected from `TERM_PROGRAM`. |
+| `FM_TERMINAL` | The command `T` runs to open a terminal, with `{}` standing for the folder and `{cmd}` — optional — for what runs in it: e.g. `FM_TERMINAL='wezterm start --cwd {} -- {cmd}'`. Overrides the terminal detected from `TERM_PROGRAM`. |
+| `FM_CLAUDE` | What `C` runs in the terminal it opens. Defaults to `claude`; set it to `claude --continue`, a wrapper, or a different tool entirely. |
 | `FM_IMAGE_PROTOCOL` | Set to `halfblocks` to draw image previews with unicode blocks instead of the terminal's graphics protocol. |
 
 Inside the app, `?` opens the full list of shortcuts at any time.
@@ -128,7 +140,9 @@ Inside the app, `?` opens the full list of shortcuts at any time.
 | Key | Action |
 |---|---|
 | `a` | new file or folder (`Tab` cycles extensions) |
+| `A` | new folder (`docs/2026/january` makes the whole tree) |
 | `r` | rename |
+| `y` | copy to the system clipboard (⌘V pastes the files elsewhere) |
 | `x` | cut (marks the source; nothing moves yet) |
 | `p` | paste here |
 | `d` | move to Trash |
@@ -163,16 +177,49 @@ Inside the app, `?` opens the full list of shortcuts at any time.
 
 | Key | Action |
 |---|---|
-| `t` | open a terminal tab here |
+| `t` | run a command here and show its output |
+| `T` | open a terminal here — asks for a tab or a split |
+| `C` | open one with Claude Code running — asks the same |
 | `?` | this help |
 | `q` `^c` | quit; `q` answers even while an operation is running |
+
+### Running a command with `t`
+
+`t` opens a one-line dialog, and what you type runs in the folder you are
+looking at. `Enter` starts it, the box turns into a spinner while it works, and
+what it wrote comes back in a scrollable report — long output is cut, and the
+box says how much it left out. A command that succeeds without writing anything
+does not open a box at all: it just says so and rereads the folder.
+
+Worth knowing before you reach for it:
+
+- **`Esc` kills the command**, but it kills the shell it started — a command
+  that had already handed off to other processes (an `npm install`, say) can
+  leave those running.
+- **There is no interactive terminal**, so `vim`, `top` and anything else that
+  wants to take over the screen will not work. That is what `T` and `C` are for.
+- It runs under `$SHELL -lc`, which gets you the `PATH` from `/etc/paths` and
+  your `.zprofile` — but **not** what your `.zshrc` adds. Aliases, shell
+  functions and anything a `mise activate` or an `nvm` puts on the `PATH` are
+  not there.
+
+### Where `T` and `C` open
+
+Both put up the same one-key dialog: `t` for a new tab, `l` for a split to the
+right, `j` for a split below — the same directions the rest of the app
+navigates with. `esc` backs out.
+
+Splits are **Ghostty only**, because that is where the recipe has been verified
+against a running terminal. Ask iTerm2, Terminal.app or an `FM_TERMINAL` of
+your own for one and you get a tab, and a warning saying so rather than silence.
 
 ## Development
 
 ```sh
-cargo test                                   # 179 passing, 2 ignored on purpose
+cargo test                                   # 262 passing, 3 ignored on purpose
 cargo clippy --all-targets -- -D warnings
 cargo build --release
+tests/e2e/run.sh                             # the whole binary, keystroke by keystroke
 ```
 
 Three layers, no cycles. `fs/` is the core and does not know a terminal exists;
@@ -180,6 +227,11 @@ Three layers, no cycles. `fs/` is the core and does not know a terminal exists;
 a mutation. The core is tested without opening a terminal at all, and the
 interface is tested by rendering onto ratatui's `TestBackend` and checking the
 resulting buffer.
+
+`tests/e2e/run.sh` is the one that is not a cargo test: it needs a release
+binary and `expect`, and it drives the real interface in a pty of its own,
+reading back the screen it painted. It covers the ten things the suite cannot
+look at because the suite never draws anything.
 
 Two documents go deeper, both written in Spanish:
 

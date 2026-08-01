@@ -120,11 +120,12 @@ OPTIONS:
     -h, --help  show this help
 
 ENVIRONMENT:
-    FM_TERMINAL         command that \"t\" runs to open a terminal here, with
+    FM_TERMINAL         command that \"T\" runs to open a terminal here, with
                         {} standing for the folder and an optional {cmd} for
                         the command to run in it. Overrides the terminal
-                        detected from TERM_PROGRAM.
-    FM_CLAUDE           command that \"C\" runs in the terminal tab it opens
+                        detected from TERM_PROGRAM. Splits are Ghostty only;
+                        anything else opens a tab and says so.
+    FM_CLAUDE           command that \"C\" runs in the terminal it opens
                         (default: claude).
     FM_IMAGE_PROTOCOL   set to \"halfblocks\" to draw image previews with
                         unicode blocks instead of the terminal's graphics
@@ -171,5 +172,22 @@ mod tests {
         for var in ["FM_TERMINAL", "FM_CLAUDE", "FM_IMAGE_PROTOCOL"] {
             assert!(t.contains(var), "--help says nothing about {var}");
         }
+    }
+
+    /// A key named here is a promise, and this text broke one without a word:
+    /// `t` stopped opening a terminal the day it started running commands, and
+    /// `--help` went on saying it did. This is the cheapest place to notice it
+    /// the next time a key moves.
+    #[test]
+    fn the_help_names_the_key_that_really_opens_a_terminal() {
+        let t = help_text();
+        assert!(
+            t.contains("\"T\" runs to open a terminal"),
+            "--help has to say that FM_TERMINAL belongs to T: {t}"
+        );
+        assert!(
+            !t.contains("\"t\" runs to open a terminal"),
+            "and it must not go on promising that t opens one: {t}"
+        );
     }
 }

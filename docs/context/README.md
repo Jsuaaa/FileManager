@@ -44,13 +44,18 @@ la búsqueda la convierte en recursiva** sobre todo el subárbol. Después de é
 los que más se notan: `a` (crear un archivo, o una carpeta si el nombre acaba
 en `/`, con `Tab` ciclando las extensiones frecuentes), `A` (una carpeta y sus
 intermedias), `y` (copiar al portapapeles del sistema, como un ⌘C de Finder),
-`t` y `C` (una pestaña de terminal en la carpeta que se está mirando, la
-segunda con Claude Code arrancando dentro) y pasar el cursor sobre una imagen,
-que la enseña en la tercera columna.
+`t` (escribir un comando y ejecutarlo aquí, con su salida de vuelta dentro de
+`fm`), `T` y `C` (una terminal en la carpeta que se está mirando, la segunda
+con Claude Code arrancando dentro) y pasar el cursor sobre una imagen, que la
+enseña en la tercera columna.
+
+`T` y `C` no deciden solas dónde: preguntan con un cuadro de una tecla —`t`
+pestaña, `l` split a la derecha, `j` split abajo—, que es lo que permite dejar
+Claude al lado del gestor en vez de encima.
 
 Tres variables de entorno gobiernan lo que depende de la terminal concreta:
 `FM_TERMINAL`, un comando con `{}` en el sitio de la carpeta —y un `{cmd}`
-opcional en el del comando— que manda sobre la detección de `t` y `C`;
+opcional en el del comando— que manda sobre la detección de `T` y `C`;
 `FM_CLAUDE`, el comando que arranca `C` (por defecto `claude`); y
 `FM_IMAGE_PROTOCOL=halfblocks`, que fuerza el dibujado de imágenes con medios
 bloques unicode. Las tres están en `fm --help`, y hay un test que exige que
@@ -59,10 +64,17 @@ toda variable que la aplicación lea aparezca ahí.
 ## 3. Cómo desarrollarlo
 
 ```bash
-cargo test                                    # 179 tests + 2 ignorados
+cargo test                                    # 262 tests + 3 ignorados
 cargo clippy --all-targets -- -D warnings     # debe salir limpio
 cargo build --release
+tests/e2e/run.sh                              # el binario entero, tecla a tecla
 ```
+
+El último no es un test de cargo y por eso se invoca aparte: necesita el
+binario de release y `expect`, y lo que hace es teclear sobre la interfaz de
+verdad en un pty propio y leer la pantalla que dibuja. Cubre diez cosas que la
+suite no puede mirar porque no dibuja nada. Si se le pasa otro binario:
+`BIN=/tmp/fm-target/release/fm tests/e2e/run.sh`.
 
 **Importante en esta máquina:** el repositorio vive en `/Volumes/T9`, un volumen
 exFAT donde cargo **no puede usar enlaces duros** para su caché incremental, así
@@ -85,18 +97,19 @@ proporciones de la interfaz); la paleta se queda en `ui/theme.rs`.
 
 ```
 src/
-  main.rs          175   arranque, guard de terminal, panic hook, argumentos, --help
-  lib.rs            13   expone el crate para los tests de integración
-  config.rs        178   los números que ajustan la aplicación: tiempos, topes, anchos
-  event.rs          79   canal único: teclado + tick + mensajes de los workers
-  terminal.rs      363   abrir una pestaña de terminal, con o sin comando dentro
+  main.rs          193   arranque, guard de terminal, panic hook, argumentos, --help
+  lib.rs            14   expone el crate para los tests de integración
+  command.rs       350   ejecutar una línea de shell aquí y traerse lo que escribió
+  config.rs        196   los números que ajustan la aplicación: tiempos, topes, anchos
+  event.rs          85   canal único: teclado + tick + mensajes de los workers
+  terminal.rs      512   abrir una terminal —pestaña o split— con o sin comando dentro
   pasteboard.rs    141   poner archivos en el portapapeles del sistema
   app/
-    mod.rs         415   la struct App, su constructor, on_event y los toasts
-    state.rs       112   Mode, Modal, PendingAction, Toast, Cut, Flow, Severity
-    keys.rs        327   el mapa de teclas: vista normal, modales y ciclo de extensión
+    mod.rs         435   la struct App, su constructor, on_event y los toasts
+    state.rs       147   Mode, Modal, PendingAction, Toast, Cut, Flow, Severity
+    keys.rs        335   el mapa de teclas: vista normal, modales y ciclo de extensión
     navigation.rs  291   cursor, entrar y salir, releer y reordenar el listado
-    operations.rs  418   los seis diálogos, la puerta a fs::ops y su hilo
+    operations.rs  760   los diálogos, la puerta a fs::ops y a la shell, y sus hilos
     search.rs      227   teclas del buscador, filtro local y recorrido recursivo
     text.rs         52   las piezas de texto que no necesitan nada de App
     editing.rs      49   el buffer de un modal, editado por caracteres enteros
@@ -114,9 +127,14 @@ src/
     panes.rs       185   las tres columnas
     preview.rs     751   vista previa: texto, carpeta, metadatos e imagen
     statusbar.rs   120   barra inferior y toasts
-    modal.rs       336   los seis diálogos y la tabla de atajos
+    modal.rs       411   los ocho diálogos y la tabla de atajos
     image.rs       236   decodificar una imagen y rasterizar un SVG
 ```
+
+`command.rs` cuelga de la raíz por lo mismo que `terminal.rs` y
+`pasteboard.rs`: no es una operación de sistema de archivos, es cómo se le pide
+algo al sistema operativo. Son el par de la misma pregunta —«llévame a una
+terminal» y «ejecuta esto y cuéntame»— y por eso están al mismo nivel.
 
 `pasteboard.rs` cuelga de la raíz por lo mismo que `terminal.rs`: no es una
 operación de sistema de archivos, es cómo se le pide algo al sistema
@@ -322,23 +340,48 @@ la Papelera del borrado irreversible y las que decían cómo salir. Rehacer el
 cuadro de atajos quitó la causa de que se envolvieran las filas, no el motivo
 de contar filas ajustadas: `draw_modal` los sigue contando, y hace bien.
 
+**La TUI real sí se puede pilotar desde fuera, y hasta ahora se creía que no.**
+Quedó anotado como limitación porque el `send key` de Ghostty acepta el comando
+y no entrega nada, y su `input text` va envuelto en *bracketed paste*. La vía
+que sí funciona no pasa por Ghostty: `expect` levanta su propio pty y manda las
+teclas por ahí. Lo que faltaba era una línea, `set stty_init "rows 30 cols
+100"` **antes** del `spawn`: sin tamaño de pty, ratatui calcula un área vacía y
+no dibuja ni un byte, y el volcado sale de cero bytes sin ningún error que lo
+explique.
+
+Con eso hay otra trampa detrás: **buscar una cadena en el flujo en bruto falla**.
+Ratatui redibuja por diferencias, así que manda solo las celdas que cambian y
+un texto cuya primera letra ya coincidía con lo que había debajo llega partido
+por un posicionamiento. Hay que aplicar los `ESC[fila;colH` y reconstruir la
+rejilla para leer lo que de verdad se ve. Son treinta líneas de Python y es lo
+que convierte «probé el binario» en algo comprobable.
+
 ## 7. Cobertura: qué está probado y qué no
 
-214 tests pasando y 3 ignorados: la columna suma los 217 que hay escritos. Los
+262 tests pasando y 3 ignorados: la columna suma los 265 que hay escritos. Los
 unitarios viven junto a su módulo; los de integración en `tests/`.
 
 | Suite | Tests | Cubre |
 |---|---|---|
-| `tests/operations.rs` | 41 | Que ninguna operación se ejecute sin confirmación aceptada, el ciclo de extensiones de `Tab` y las tres teclas nuevas |
-| `tests/ui_*.rs` | 27 | Layout, truncado, barrido de anchos 1..157, los seis modales, que ninguna fila del cuadro de atajos se salga del cuadro y que sus dos columnas sigan siendo columnas |
+| `tests/operations.rs` | 51 | Que ninguna operación se ejecute sin confirmación aceptada, el ciclo de extensiones de `Tab`, el ciclo entero del comando de `t` —incluida su cancelación— y que `T` y `C` pregunten antes de abrir nada |
+| `tests/ui_*.rs` | 33 | Layout, truncado, barrido de anchos 1..157, los ocho modales, que ninguna fila del cuadro de atajos se salga del cuadro y cuánto margen le queda |
+| `tests/terminal.rs` | 30 | Detección por `TERM_PROGRAM`, `FM_TERMINAL` con y sin `{}` y `{cmd}`, que cada dirección produzca su script y no el de la otra, y que ni una carpeta ni un comando con comillas se cuelen en el AppleScript |
 | `fs::ops` (inline) | 24 | Crear archivos, carpetas y caminos intermedios, renombrado, colisiones, capitalización, movimientos entre volúmenes reales, borrado |
-| `tests/terminal.rs` | 22 | Detección por `TERM_PROGRAM`, `FM_TERMINAL` con y sin `{}` y `{cmd}`, y que ni una carpeta ni un comando con comillas se cuelen en el AppleScript |
+| `tests/command.rs` | 19 | La shell elegida, las dos tuberías, los topes de salida y que se digan, la carpeta de trabajo, y que cancelar se distinga de estrellarse |
 | `tests/search.rs` | 19 | Regla del asterisco, recorrido único, cancelación, truncado |
 | `tests/navigation.rs` | 11 | Teclas, entrar y salir, marcas, anclaje del cursor |
-| `tests/pasteboard.rs` | 10 | Qué tipos y qué rutas se escriben, en qué orden, el descarte de lo que ya no está, y que la lista entera sobreviva al proceso que la copió |
+| `tests/pasteboard.rs` | 9 | Qué tipos y qué rutas se escriben, en qué orden, el descarte de lo que ya no está, y que la lista entera sobreviva al proceso que la copió |
 | `fs::sizer` (inline) | 9 | Suma, enlaces simbólicos, cancelación real, caché, carreras |
 | `ui::image` (inline) | 9 | Decodificar por contenido y no por nombre, rasterizar SVG dentro de su caja, topes, y que un `<image href>` no lea del disco |
-| Resto inline | 45 | Formateo, listado, búsqueda difusa, vista previa (texto, metadatos e imagen), tema, `--help` |
+| Resto inline | 48 | Formateo, listado, búsqueda difusa, vista previa (texto, metadatos e imagen), tema, `--help` |
+
+Dos de esos tests miden **tiempo** y no solo resultado, y conviene saber por
+qué antes de tocarlos: el de la cancelación de un comando falla si la espera
+vuelve a aguardar a que cierren las dos tuberías, porque un `sleep` nieto las
+mantiene abiertas y medir eso costó 29,74 segundos reales con el cuadro
+«Running» puesto. El otro es el del cuadro de atajos, que compara las filas que
+mide la tabla con las que caben de verdad en 90×25 y falla con los dos números
+en la cara.
 
 **Lo que NO está cubierto por tests, y conviene saberlo:**
 
@@ -361,23 +404,31 @@ unitarios viven junto a su módulo; los de integración en `tests/`.
 - El `spawn` de la terminal. `detect`, `command_for` y `outcome_for` son puras
   y sí se testean; lanzar el proceso no, y por eso existe el flag
   `App::spawn_terminal`, apagado en los tests por el mismo motivo que
-  `open_files`. Lo que sí se ejercitó a mano, con el binario de la rama: `C`
-  abrió una pestaña de Ghostty en la carpeta pedida y con un proceso `claude`
-  dentro, y la pestaña se tituló «claude».
+  `open_files`. Lo que sí se ejercita fuera de la suite, sobre el binario de
+  release y pilotando la TUI de verdad, es el **end-to-end**: diez
+  comprobaciones que van desde «`t` no ejecuta nada hasta el `Enter`» hasta
+  que la última fila del cuadro de atajos sigue dentro del cuadro en 90×25.
+  Y a mano, porque abre ventanas: `T`→`l` dejó un panel a la derecha en la
+  carpeta pedida, y `C`→`j` uno debajo con un proceso `claude` vivo dentro y
+  el panel titulado «claude». Los dos se cerraron después, y el recuento de
+  paneles volvió al de antes.
 - **`claude_command()`**, que resuelve `FM_CLAUDE`. `std::env::set_var` es
   `unsafe` en la edición 2024 y las variables son globales a todos los hilos de
   la suite, así que un test de esto ensuciaría a los demás. La lógica es un
   calco de la que `detect` aplica a `FM_TERMINAL`, que sí está cubierta.
-- **Pilotar la interfaz real tecleando desde fuera.** Se intentó y no salió: el
-  `send key` de Ghostty acepta el comando —rechaza los nombres de tecla
-  inválidos— pero no entrega nada a la aplicación, y su `input text` va envuelto
-  en bracketed paste, que la TUI lee como escapes sueltos (en la rama anterior
-  eso llegó a renombrar un directorio sin querer). Lo que se hizo en su lugar:
-  las teclas se prueban mandando `AppEvent::Key` a una `App` real sobre un árbol
-  temporal, y las dos piezas que hablan con el sistema —portapapeles y
-  terminal— se ejercitaron de verdad desde un binario aparte que enlaza el
-  crate. Que quede escrito: un end-to-end que teclee sobre la TUI real sigue
-  sin existir.
+- ~~**Pilotar la interfaz real tecleando desde fuera.**~~ **Ya se puede, y esta
+  entrada se queda como estaba escrita para que se vea qué la desbloqueó.** Lo
+  que no sirve sigue sin servir: el `send key` de Ghostty acepta el comando
+  —rechaza los nombres de tecla inválidos— pero no entrega nada a la
+  aplicación, y su `input text` va envuelto en bracketed paste, que la TUI lee
+  como escapes sueltos (en una rama anterior eso llegó a renombrar un
+  directorio sin querer). Lo que sí sirve es no pasar por Ghostty: `expect`
+  levanta su propio pty y teclea ahí. Ver §6 para las dos trampas que lo hacían
+  parecer imposible —el pty sin tamaño y el redibujado por diferencias—. Las
+  teclas se siguen probando además mandando `AppEvent::Key` a una `App` real
+  sobre un árbol temporal, que es más rápido y más preciso; el end-to-end es lo
+  que comprueba que el binario entero, dibujado incluido, hace lo que la suite
+  dice que hace.
 - El camino de iconos Nerd Font (`--icons`).
 
 ## 8. Limitaciones conocidas
@@ -407,8 +458,29 @@ unitarios viven junto a su módulo; los de integración en `tests/`.
   AppKit están declaradas por target, así que el crate sigue compilando. Lo que
   falta para Linux no es un `#[cfg]` más: `wl-copy` y `xclip` son otra API y
   otro modelo —en X11 el portapapeles muere con el proceso que lo llenó—.
+- **`Esc` sobre un comando mata la shell, no a sus nietos.** Un `npm install`
+  que ya había lanzado su propio árbol deja procesos vivos. Matar el grupo
+  entero pide `libc::kill(-pgid)` y un bloque `unsafe`, y este repositorio no
+  tiene ninguno. Por lo mismo, la espera vuelve en cuanto el hijo sale y hay
+  cancelación, sin aguardar a que cierren las dos tuberías: medido, un `sleep`
+  nieto las mantiene abiertas 29,74 segundos con el cuadro «Running» puesto y
+  el `Esc` ya gastado.
+- **El comando de `t` no tiene terminal interactiva.** `vim`, `top` y todo lo
+  que quiera adueñarse de la pantalla no funcionan ahí; `stdin` va a `/dev/null`
+  precisamente para que un comando que pregunta no se quede esperando una
+  respuesta que no puede llegar. Para eso están `T` y `C`. Tampoco hay alias ni
+  nada que el `.zshrc` ponga en el `PATH` (ver §6).
+- **Los splits son solo de Ghostty.** No por límite técnico sino por regla de
+  la casa: no se da por buena una receta de AppleScript sin haberla visto
+  funcionar, y iTerm2 no está en esta máquina. Pedirle un split abre una
+  pestaña y lo dice.
+- **stdout y stderr no llegan entrelazados** en el orden real: se muestra uno
+  y detrás el otro. Entrelazarlos de verdad pide un pty o duplicar un
+  descriptor, y concatenar ` 2>&1` al comando cambiaría lo que se escribió
+  (`a && b 2>&1` solo redirige `b`).
 - **Sin auto-refresco.** Los cambios hechos desde fuera de la aplicación
-  requieren `R`.
+  requieren `R`. Tras un comando de `t` sí se relee, porque el comando ha
+  podido cambiar la carpeta.
 - **Enlaces duros:** renombrar un enlace duro sobre el nombre de otro se rechaza
   como «mismo archivo», igual que hace `mv`.
 - **Sin copiar *dentro* de la aplicación.** `y` copia al portapapeles del
@@ -487,11 +559,18 @@ Por orden de valor:
 4. **Auto-refresco con el crate `notify`**, para no depender de `R`.
 5. **Resaltado de sintaxis en la vista previa** con `syntect`, si compensa el
    peso de la dependencia.
-6. **Un end-to-end que teclee sobre la interfaz real.** Hoy no existe (ver §7),
-   y las dos vías de Ghostty no sirven: `send key` no entrega nada e
-   `input text` va envuelto en bracketed paste. Lo siguiente que probaría es un
-   pty propio en un test, escribiendo bytes en el descriptor.
+6. **Colgar el end-to-end de `cargo test`.** Ya está en `tests/e2e/` y pasa
+   (ver §3 y §7), pero se ejecuta a mano: hace falta un binario de release y
+   `expect`, que es lo que impide que sea un test más. Un `#[test] #[ignore]`
+   que lo invoque lo convertiría en algo que se ejecuta solo en vez de algo que
+   hay que acordarse de ejecutar.
+7. **Matar el árbol de procesos al cancelar un comando**, no solo la shell. Pide
+   `process_group` al lanzar y un `kill` de grupo, que hoy significa `libc` y un
+   bloque `unsafe`: la primera vez que este repositorio tendría uno, así que es
+   una decisión, no un retoque.
 
 («Dividir `app.rs`» estaba aquí y ya está hecho: ver §4. «Crear carpeta»
 también, dos veces: `a` la crea si el nombre acaba en `/`, y `A` la crea
-siempre.)
+siempre. Y «un end-to-end que teclee sobre la interfaz real», que era el punto
+6: la corazonada de que lo siguiente que había que probar era un pty propio
+resultó ser la buena.)

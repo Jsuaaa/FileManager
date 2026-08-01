@@ -56,14 +56,27 @@ leer porque lo que se lee es el comando tal cual se va a ejecutar.
 ### `$SHELL -lc`, no `sh -c`
 
 El comando se ejecuta con la shell de quien usa el programa y como shell de
-**login**. Medido en esta máquina: `claude` vive en `~/.local/bin`, que está en
-el `PATH` de una shell de login y no en el que hereda una aplicación lanzada
-desde el escritorio. Es la misma trampa que ya se documentó al descubrir que
-`command:"claude"` cerraba la pestaña de Ghostty sin ejecutar nada.
+**login**. `-l` y no `-i`: en zsh, `-l` lee `.zprofile`/`.zlogin` —de donde sale
+el grueso del `PATH`— y no `.zshrc`, que es el de las interactivas y el que
+suele imprimir banners que ensuciarían la salida. Sin `SHELL`, se cae a
+`/bin/sh -lc`.
 
-`-l` y no `-i`: en zsh, `-l` lee `.zprofile`/`.zlogin` —de donde sale el `PATH`—
-y no `.zshrc`, que es el de las interactivas y el que suele imprimir banners que
-ensuciarían la salida. Sin `SHELL`, se cae a `/bin/sh -lc`.
+**Corregido después de escribir esto, y merece quedar escrito porque el error
+era mío.** El borrador decía que `-l` era lo que encontraba `claude` en
+`~/.local/bin`. Es falso, y la medición que lo «confirmaba» estaba contaminada:
+se hizo desde una shell que ya traía ese `PATH` heredado. Con el entorno limpio:
+
+```
+env -i HOME=$HOME /bin/zsh -lc 'command -v claude'   → no lo encuentra
+env -i HOME=$HOME /bin/zsh -ic 'command -v claude'   → ~/.local/bin/claude
+```
+
+Ese directorio lo pone un `mise activate` de `.zshrc`, que sólo leen las
+interactivas. `-l` sigue siendo la elección correcta —trae `/etc/paths` y
+`.zprofile`, que es lo que le falta a un `fm` lanzado desde el escritorio— pero
+el porqué es ese y no el otro, y el límite hay que decirlo: una herramienta que
+llega al `PATH` por una línea del `.zshrc` no está ahí. Para eso están `T` y
+`C`, que abren una shell interactiva de verdad.
 
 Consecuencia que hay que documentar: **no hay alias ni funciones de `.zshrc`**, y
 **no hay terminal interactiva**, así que un `vim` o un `top` no funcionan ahí. Es
@@ -224,8 +237,8 @@ set s to split (focused terminal of selected tab of front window) ¬
                         initial input:((item 2 of argv) & return)}
 ```
 
-`$SHELL -lc 'command -v claude'` responde `/Users/…/.local/bin/claude`; el mismo
-comando sin `-l` no lo encuentra.
+Sobre `$SHELL -lc`, ver la corrección de más arriba: lo que trae `-l` es el
+`PATH` de `/etc/paths` y `.zprofile`, no el que `.zshrc` completa.
 
 ## Riesgos y límites que se documentan
 

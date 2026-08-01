@@ -152,7 +152,7 @@ fn permanent_deletion_of_several_names_every_item_on_screen() {
 /// checked here is that it also makes it to the screen.
 #[test]
 fn permanent_deletion_of_many_says_how_many_are_left_out_of_the_list() {
-    let mut body: Vec<String> = (0..12).map(|i| format!("archivo-{i:02}.txt  (1 B)")).collect();
+    let mut body: Vec<String> = (0..12).map(|i| format!("file-{i:02}.txt  (1 B)")).collect();
     body.push("… and 8 more".into());
     let modal = Modal::TypeToConfirm {
         title: "PERMANENT deletion of 20 items".into(),
