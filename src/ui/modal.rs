@@ -10,14 +10,15 @@
 //! only turns green when it matches.
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Wrap};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{Modal, Severity};
 use crate::config::{
-    MODAL_WIDTH_CONFIRM, MODAL_WIDTH_HELP, MODAL_WIDTH_PROGRESS, MODAL_WIDTH_REPORT,
-    PROGRESS_BAR_CELLS,
+    HELP_ACTION_WIDTH, HELP_COLUMN_GAP, HELP_KEY_WIDTH, MODAL_WIDTH_CONFIRM, MODAL_WIDTH_HELP,
+    MODAL_WIDTH_PROGRESS, MODAL_WIDTH_REPORT, PROGRESS_BAR_CELLS,
 };
 use crate::ui::theme;
 
@@ -164,34 +165,148 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
             draw_modal(frame, area, title, Severity::Warn, body, MODAL_WIDTH_REPORT);
         }
         Modal::Help => {
-            let body: Vec<Line> = HELP.lines().map(|l| Line::raw(l.to_string())).collect();
-            draw_modal(frame, area, "Shortcuts", Severity::Info, body, MODAL_WIDTH_HELP);
+            draw_modal(frame, area, "Shortcuts", Severity::Info, help_lines(), MODAL_WIDTH_HELP);
         }
     }
 }
 
-// "Quit" has a section of its own and comes last: `q` answers even with an
+/// A block of the shortcut table: a heading and its key/action rows.
+struct HelpSection {
+    title: &'static str,
+    rows: &'static [(&'static str, &'static str)],
+}
+
+// The shortcuts are data, not a pre-formatted string: `help_lines` computes the
+// alignment from the column widths in `config`. The previous version was a
+// single `&str` with three key/action pairs per row, padded by hand with
+// spaces; any row that grazed the width of the box got split in two by `Wrap`,
+// and the alignment —the only thing that said which key went with which
+// action— came apart on screen. One action per line and two columns of
+// sections is what a row can no longer outgrow: nothing to align by hand, and
+// nothing long enough to wrap.
+//
+// The rows say what the key does, not what the code calls it: "out / into"
+// instead of "leave/enter", "delete forever" instead of "permanent deletion",
+// "filter here" and "search subtree" instead of one line asking you to decode
+// that a leading `*` means recursive.
+//
+// Quit closes the "App" section and comes last: `q` answers even with an
 // operation in progress —which is when knowing it really matters, because the
 // progress bar looks a lot like a hung application— and Ctrl-C quits from any
-// mode. That is why `q quit` no longer hangs off the "View" row: it would be
-// said twice and in the least useful place.
+// mode.
 //
-// The table is aligned by hand into fixed-width columns —section 10, key 8,
-// description 11, key 8, description 13, key 6 and the rest— and no row goes
-// past MODAL_WIDTH_HELP columns. The ones that brush against that cap get
-// broken by `Wrap` (the usable interior is four columns less: two of border
-// and two of padding) and that is why the height of the box is computed over
-// already wrapped rows in `draw_modal`: counting logical lines would leave the
-// "Quit" section out.
-const HELP: &str = "\
-Navigate  j k ↑↓  move       h l ←→  leave/enter  enter open
-          g G     top/bottom ^d ^u   half page    ~     go home
-View      .       hidden     s       sort         S     reverse
-          R       reload     ?       help
-Search    /       search (* at the start = recursive)
-          n N     next / previous match
-Mark      space   mark       ^a      mark all     esc   unmark all
-Operate   r       rename     x       cut          p     paste here
-          d       to Trash   D       permanent deletion
-Quit      q       quit, even with an operation in progress
-          ^c      quit from any mode";
+// The height of the box is still computed in `draw_modal` over already-wrapped
+// rows and not over logical lines, and that is still a real defect and not a
+// precaution: with the naive formula this very modal lost its last lines in a
+// 90×25 terminal —the ones telling the Trash apart from irreversible deletion
+// and saying how to quit— and nothing warned about it. What is gone now is the
+// cause of the wrapping, not the reason for counting rows.
+const HELP: [[HelpSection; 2]; 3] = [
+    [
+        HelpSection {
+            title: "MOVE",
+            rows: &[
+                ("j  k", "down / up"),
+                ("h  l", "out / into"),
+                ("enter", "open"),
+                ("g  G", "first / last"),
+                ("^d ^u", "half page"),
+                ("~", "home folder"),
+            ],
+        },
+        HelpSection {
+            title: "FILES",
+            rows: &[
+                ("a", "new file"),
+                ("r", "rename"),
+                ("x", "cut"),
+                ("p", "paste here"),
+                ("d", "move to Trash"),
+                ("D", "delete forever"),
+            ],
+        },
+    ],
+    [
+        HelpSection {
+            title: "FIND",
+            rows: &[
+                ("/", "filter here"),
+                ("/*", "search subtree"),
+                ("n  N", "next / previous"),
+            ],
+        },
+        HelpSection {
+            title: "SELECT",
+            rows: &[
+                ("space", "select / deselect"),
+                ("^a", "select all"),
+                ("esc", "clear selection"),
+            ],
+        },
+    ],
+    [
+        HelpSection {
+            title: "VIEW",
+            rows: &[(".", "hidden files"), ("s  S", "sort / reverse"), ("R", "reload")],
+        },
+        HelpSection {
+            title: "APP",
+            rows: &[("t", "terminal here"), ("?", "this help"), ("q  ^c", "quit")],
+        },
+    ],
+];
+
+/// Pads `s` on the right up to `width` columns, measured by how wide it is on
+/// screen and not by how many bytes it takes.
+fn pad(s: &str, width: usize) -> String {
+    format!("{s}{}", " ".repeat(width.saturating_sub(s.width())))
+}
+
+/// Lays the shortcut table out: the two sections of each block side by side,
+/// one action per line, the headings and the keys in the accent color so the
+/// eye can find a section without reading it.
+///
+/// It is public so the test can measure the rows it produces one by one: no
+/// row may go past the inside of the box, which is what keeps `Wrap` from ever
+/// splitting one again.
+pub fn help_lines() -> Vec<Line<'static>> {
+    let heading = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+    let key = Style::new().fg(theme::ACCENT);
+    let half = HELP_KEY_WIDTH + HELP_ACTION_WIDTH + HELP_COLUMN_GAP;
+    let mut lines: Vec<Line> = Vec::new();
+
+    for (n, [left, right]) in HELP.iter().enumerate() {
+        if n > 0 {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::from(vec![
+            Span::styled(pad(left.title, half), heading),
+            Span::styled(right.title, heading),
+        ]));
+
+        for i in 0..left.rows.len().max(right.rows.len()) {
+            let mut spans: Vec<Span> = Vec::new();
+            // The left cell is only padded out to the full half when there is
+            // something to its right: trailing spaces add width to the line
+            // —width that `Wrap` counts— without adding anything to read.
+            match (left.rows.get(i), right.rows.get(i)) {
+                (Some((k, action)), Some(_)) => {
+                    spans.push(Span::styled(pad(k, HELP_KEY_WIDTH), key));
+                    spans.push(Span::raw(pad(action, HELP_ACTION_WIDTH + HELP_COLUMN_GAP)));
+                }
+                (Some((k, action)), None) => {
+                    spans.push(Span::styled(pad(k, HELP_KEY_WIDTH), key));
+                    spans.push(Span::raw(*action));
+                }
+                (None, Some(_)) => spans.push(Span::raw(" ".repeat(half))),
+                (None, None) => {}
+            }
+            if let Some((k, action)) = right.rows.get(i) {
+                spans.push(Span::styled(pad(k, HELP_KEY_WIDTH), key));
+                spans.push(Span::raw(*action));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
+    lines
+}

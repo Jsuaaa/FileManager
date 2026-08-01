@@ -176,6 +176,55 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, OpError> {
     Ok(to)
 }
 
+/// Creates an entry called `name` inside `dir` and gives back its path. A
+/// trailing `/` is what asks for a folder instead of a file, and the
+/// separators in between are folders to create on the way: "docs/notes.md"
+/// makes "docs" if it is missing and then the file, in a single gesture.
+///
+/// It rejects the empty name, the invalid one and a destination that is
+/// already taken. Nothing is ever overwritten: creating is adding something
+/// that was not there, and a name that is already in use is a collision, not a
+/// destination.
+pub fn create(dir: &Path, name: &str) -> Result<PathBuf, OpError> {
+    // The trailing slash is read before splitting, because `split('/')` gives
+    // it back as an empty last component and the difference between a file and
+    // a folder would be lost with it.
+    let wants_dir = name.ends_with('/');
+    let components: Vec<&str> = name.trim_end_matches('/').split('/').collect();
+
+    // Every component goes through the same check as a rename, and the whole
+    // name travels in the error because that is what the user typed. An empty
+    // component covers three cases that must not reach the disk: the empty
+    // name, "docs//notes.md", and a leading "/" —an absolute path, which this
+    // dialog never offered to create— which would silently end up hanging off
+    // `dir`. "." and ".." are rejected by the same rule that rejects them when
+    // renaming.
+    for c in &components {
+        validate_name(c).map_err(|_| OpError::InvalidName(name.to_string()))?;
+    }
+
+    let path = components.iter().fold(dir.to_path_buf(), |p, c| p.join(c));
+    if entry_exists(&path) {
+        return Err(OpError::AlreadyExists(path));
+    }
+
+    if wants_dir {
+        std::fs::create_dir_all(&path)?;
+    } else {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // `create_new` and not `File::create`: the second one truncates
+        // whatever it finds, so between the check above and this line —another
+        // process, another window of `fm`— a file could appear and be emptied
+        // out here without anyone saying so. This way the kernel is the one
+        // that refuses, and it also refuses to follow a symlink that was left
+        // pointing anywhere.
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+    }
+    Ok(path)
+}
+
 pub fn is_descendant(child: &Path, ancestor: &Path) -> bool {
     let c = child.canonicalize().unwrap_or_else(|_| child.to_path_buf());
     let a = ancestor.canonicalize().unwrap_or_else(|_| ancestor.to_path_buf());
@@ -359,6 +408,84 @@ mod tests {
         assert!(validate_name("..").is_err());
         assert!(validate_name("a/b").is_err());
         assert!(validate_name("normal.txt").is_ok());
+    }
+
+    // --- Creating -----------------------------------------------------------
+
+    #[test]
+    fn creating_makes_an_empty_file_and_gives_back_its_path() {
+        let d = TempDir::new().unwrap();
+        let path = create(d.path(), "notes.md").unwrap();
+        assert_eq!(path, d.path().join("notes.md"));
+        assert!(path.is_file());
+        assert_eq!(fs::read(&path).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_trailing_slash_makes_a_folder() {
+        let d = TempDir::new().unwrap();
+        let path = create(d.path(), "docs/").unwrap();
+        assert_eq!(path, d.path().join("docs"));
+        assert!(path.is_dir(), "the trailing slash is what asks for a folder");
+    }
+
+    #[test]
+    fn creating_makes_the_intermediate_folders_that_are_missing() {
+        let d = TempDir::new().unwrap();
+        let path = create(d.path(), "docs/guides/notes.md").unwrap();
+        assert_eq!(path, d.path().join("docs/guides/notes.md"));
+        assert!(path.is_file());
+        assert!(d.path().join("docs/guides").is_dir(), "both folders were created");
+    }
+
+    #[test]
+    fn creating_rejects_the_empty_name_and_the_invalid_ones() {
+        let d = TempDir::new().unwrap();
+        for name in ["", "/", ".", "..", "docs//notes.md", "/etc/passwd", "../escape.txt"] {
+            let err = create(d.path(), name).unwrap_err();
+            assert!(
+                matches!(err, OpError::InvalidName(_)),
+                "\"{name}\" should be rejected as an invalid name, not with {err:?}"
+            );
+        }
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "and nothing was created");
+    }
+
+    #[test]
+    fn creating_over_an_existing_name_is_rejected_without_emptying_it() {
+        let d = TempDir::new().unwrap();
+        fs::write(d.path().join("notes.md"), b"content worth keeping").unwrap();
+        fs::create_dir(d.path().join("docs")).unwrap();
+
+        let err = create(d.path(), "notes.md").unwrap_err();
+        assert!(matches!(err, OpError::AlreadyExists(_)), "{err:?}");
+        assert_eq!(
+            fs::read(d.path().join("notes.md")).unwrap(),
+            b"content worth keeping",
+            "the file that was already there has not been truncated"
+        );
+
+        let err = create(d.path(), "docs/").unwrap_err();
+        assert!(
+            matches!(err, OpError::AlreadyExists(_)),
+            "an existing folder is a collision too, not a silent no-op: {err:?}"
+        );
+    }
+
+    #[test]
+    fn creating_over_a_broken_symlink_is_rejected() {
+        // A broken link takes up its name just like any other entry, and `fm`
+        // lists it. `Path::exists` would say it is not there —it follows the
+        // link— and creating would have written through it, to a file outside
+        // the folder that is being looked at.
+        let d = TempDir::new().unwrap();
+        let target = d.path().join("elsewhere.md");
+        std::os::unix::fs::symlink(&target, d.path().join("notes.md")).unwrap();
+
+        let err = create(d.path(), "notes.md").unwrap_err();
+
+        assert!(matches!(err, OpError::AlreadyExists(_)), "{err:?}");
+        assert!(fs::symlink_metadata(&target).is_err(), "and nothing was written at the other end");
     }
 
     #[test]

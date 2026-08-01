@@ -1,8 +1,10 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use unicode_width::UnicodeWidthStr;
 
 use fm::app::{Modal, PendingAction, Severity};
-use fm::ui::modal::{centered, render_modal};
+use fm::config::MODAL_WIDTH_HELP;
+use fm::ui::modal::{centered, help_lines, render_modal};
 
 fn text(t: &Terminal<TestBackend>) -> String {
     let buf = t.backend().buffer();
@@ -126,47 +128,62 @@ fn permanent_deletion_of_many_says_how_many_are_left_out_of_the_list() {
     );
 }
 
-// The modal's height is computed over already-wrapped rows (what `Wrap` is
-// going to need), not over logical lines: if anyone goes back to the naive
-// formula (one row per body line), this assertion fails again, because the
-// border cuts off the end of the help —the "Quit" section, which is where it is
-// spelled out how to get out— even in an ordinary terminal.
+// A terminal of 90×25 is an ordinary one, and the whole help has to fit in it:
+// the box is as tall as the table plus its border, so growing the table pushes
+// the bottom of the box past the screen and `draw_modal` clips it —in silence,
+// which is the part that hurts—. It already happened once, when the height was
+// computed over logical lines instead of over the rows `Wrap` was going to
+// need, and what got left out was the end of the table: the row that tells the
+// Trash apart from irreversible deletion, and the one saying how to quit.
 //
-// The arithmetic: four rows of the table graze the width of the box (fixed, it
-// does not depend on how wide the terminal is) and the usable interior —that
-// width minus the border and the padding— splits them in two, so the eleven
-// logical lines take up fifteen rows. The naive formula falls two short, and
-// the two it leaves out are precisely the last two: the "Quit" ones.
-//
-// Both things are watched over: that the row for permanent deletion —the one
-// that tells Trash apart from irreversible destruction— goes on being drawn,
-// and that the truly last line, the Ctrl-C one, fits inside the box. Adding
-// text to `HELP` without looking at this assertion is exactly how something
-// gets pushed out of the box again.
+// Both ends are watched over here: "delete forever", in the middle of the
+// table, and the last row of all, "q ^c quit". Adding a section without
+// looking at this assertion is exactly how something gets pushed out of the
+// box again.
 #[test]
 fn the_help_fits_whole_in_a_normal_terminal() {
     let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
     let out = text(&t);
-    assert!(out.contains("permanent deletion"), "the help got cut short: {out}");
+    assert!(out.contains("delete forever"), "the help got cut short: {out}");
     assert!(out.contains("^c"), "the last line of the help fell outside the box: {out}");
-    assert!(
-        out.contains("quit from any mode"),
-        "the last line of the help fell outside the box: {out}"
-    );
+    assert!(out.contains("quit"), "the last line of the help fell outside the box: {out}");
 }
 
-/// The help is the only place where you learn that the progress bar does not
-/// hijack the application: if that line disappears, the fix exists but nobody
-/// finds out about it.
+/// The table is read by looking for a heading, not by reading it end to end:
+/// the six of them are what turns a list of twenty-four keys into something
+/// you can scan. If one is missing, its keys are still there but nobody is
+/// going to find them.
 #[test]
-fn the_help_says_you_can_quit_with_an_operation_in_progress() {
+fn the_help_shows_its_six_sections() {
     let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
     let out = text(&t);
-    assert!(out.contains("even with an operation in progress"), "{out}");
+    for section in ["MOVE", "FILES", "FIND", "SELECT", "VIEW", "APP"] {
+        assert!(out.contains(section), "the \"{section}\" section is missing: {out}");
+    }
+}
+
+/// The alignment of the table —which key goes with which action— is drawn by
+/// the column widths, and `Wrap` splitting a row in two undoes it: that is
+/// what the previous help, padded by hand with spaces, did on screen. So no
+/// row may be wider than the inside of the box, which is the width of the
+/// modal minus its two border columns and its two padding ones. Measured in
+/// screen columns, not in bytes.
+#[test]
+fn no_row_of_the_help_is_wider_than_the_inside_of_the_box() {
+    let inner = usize::from(MODAL_WIDTH_HELP - 4);
+    for line in help_lines() {
+        let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let width = row.width();
+        assert!(
+            width <= inner,
+            "the row \"{row}\" takes up {width} columns and only {inner} fit inside the box: \
+             `Wrap` is going to split it and the alignment falls apart"
+        );
+    }
 }
 
 // A really narrow and short terminal has no room for the full text: it has to

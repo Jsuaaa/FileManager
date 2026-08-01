@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use ratatui::DefaultTerminal;
+use ratatui_image::picker::Picker;
 
 use fm::app::{App, Flow};
 use fm::event::Events;
@@ -45,16 +46,48 @@ fn main() -> Result<()> {
         previous(info);
     }));
 
+    // Before `ratatui::init()`, and not as a matter of taste: the query writes
+    // to stdout and reads the terminal's answer from stdin with raw mode
+    // turned on, and it turns it back off when it is done. Run after `init`,
+    // that last step would leave ratatui convinced the terminal is raw when it
+    // no longer is, and the application would stop reading keys.
+    let picker = image_picker(std::env::var("FM_IMAGE_PROTOCOL").ok().as_deref());
+
     let terminal = ratatui::init();
     let _guard = TerminalGuard;
-    let result = run(terminal, start, icons);
+    let result = run(terminal, start, icons, picker);
     drop(_guard);
     result
 }
 
-fn run(mut terminal: DefaultTerminal, start: PathBuf, icons: bool) -> Result<()> {
+/// How images reach the screen: the terminal is asked what it can do, which in
+/// Ghostty means Kitty's graphics protocol and real pixels.
+///
+/// A failed query is not worth a word: with no TTY, or against a terminal that
+/// never answers, it falls back to unicode halfblocks. A prettier preview is
+/// not a requirement for starting a file manager, and a warning about it on
+/// every launch would be.
+fn image_picker(forced: Option<&str>) -> Picker {
+    if forces_halfblocks(forced) {
+        return Picker::halfblocks();
+    }
+    Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks())
+}
+
+/// Whether `FM_IMAGE_PROTOCOL` is asking for the compatible mode, the escape
+/// hatch for a terminal where the graphics protocol misbehaves. Anything else
+/// —including nothing at all— means asking the terminal.
+///
+/// It is split from [`image_picker`] because it is the half worth testing: the
+/// other one talks to a real terminal.
+fn forces_halfblocks(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("halfblocks"))
+}
+
+fn run(mut terminal: DefaultTerminal, start: PathBuf, icons: bool, picker: Picker) -> Result<()> {
     let events = Events::new();
     let mut app = App::new(start, icons, events.tx.clone())?;
+    app.picker = picker;
 
     loop {
         terminal.draw(|frame| ui::render(frame, &mut app))?;
@@ -92,6 +125,20 @@ Inside the app, \"?\" opens the full list of shortcuts."
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The escape hatch has to answer to its own value and to nothing else: a
+    // typo silently forcing the compatible mode would look exactly like a
+    // terminal that cannot do graphics, and there would be no way to tell.
+    #[test]
+    fn the_image_protocol_override_only_answers_to_its_own_value() {
+        assert!(forces_halfblocks(Some("halfblocks")));
+        assert!(forces_halfblocks(Some("Halfblocks")));
+        assert!(forces_halfblocks(Some(" halfblocks ")));
+        assert!(!forces_halfblocks(None));
+        assert!(!forces_halfblocks(Some("")));
+        assert!(!forces_halfblocks(Some("kitty")));
+        assert!(!forces_halfblocks(Some("half")));
+    }
 
     #[test]
     fn the_help_documents_the_usage_and_both_options() {

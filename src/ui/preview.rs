@@ -6,17 +6,22 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Rect, Size};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::Protocol;
+use ratatui_image::{Image, Resize};
 
 use crate::app::App;
-use crate::config::PREVIEW_SNIFF;
+use crate::config::{PREVIEW_IMAGE_EXTENSIONS, PREVIEW_IMAGE_MAX_BYTES, PREVIEW_SNIFF};
 use crate::fs::entry::Entry;
 use crate::fs::format;
 use crate::fs::listing::{ListOptions, read_dir};
+// Imported under another name and not as the `image` module: inside this file
+// `image` is the crate that decodes them, and having the two answer to the
+// same word is a trap for whoever reads a call.
+use crate::ui::image::load as load_image;
 use crate::ui::theme;
 
 /// Everything a preview needs that does not come from the entry itself.
@@ -144,10 +149,32 @@ pub fn compute(entry: &Entry, ctx: &PreviewCtx) -> Preview {
 /// `.png` that holds anything else is a normal case, not a failure, and it
 /// falls back to the panel that any other binary gets.
 fn image_preview(entry: &Entry, ctx: &PreviewCtx) -> Option<Preview> {
-    let _ = (entry, ctx);
-    // Scaffolding: filled in by wave C, task 10. Returning `None` here keeps
-    // every other preview working exactly as before.
-    None
+    let extension = entry.extension();
+    if !PREVIEW_IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+        return None;
+    }
+    // The cap is checked before opening the file, not after reading it: the
+    // whole point is not to read those bytes. Decoding happens on the loop's
+    // thread, so a 200 MB file would freeze navigation for as long as it takes
+    // to fill a panel of about forty by twenty cells.
+    if entry.len > PREVIEW_IMAGE_MAX_BYTES {
+        return None;
+    }
+    // A panel with no room inside —a window squeezed until the third column is
+    // nothing but borders— has nowhere to rasterize into, and asking for a
+    // protocol of zero cells is not a question with an answer.
+    if ctx.cells.0 == 0 || ctx.cells.1 == 0 {
+        return None;
+    }
+
+    let decoded = load_image(&entry.path, &extension)?;
+    let dims = (decoded.width(), decoded.height());
+    // `Resize::Fit`: the whole image scaled down to what fits, proportions
+    // kept. Cropping would hide exactly the part that tells one screenshot
+    // from another.
+    let protocol =
+        ctx.picker.new_protocol(decoded, Size::from(ctx.cells), Resize::Fit(None)).ok()?;
+    Some(Preview::Image(Box::new(ImagePreview { protocol, dims })))
 }
 
 /// The metadata panel that replaces the contents when `entry` cannot (or must
@@ -195,6 +222,13 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             theme::title_style(false),
         ));
 
+    // Before the body: an image is not made of lines and does not travel in
+    // the `Paragraph` with the rest.
+    if let Preview::Image(image) = &app.preview {
+        render_image(frame, area, block, image);
+        return;
+    }
+
     let body: Vec<Line> = match &app.preview {
         Preview::None => vec![Line::raw("")],
         Preview::Empty => vec![Line::styled("(empty)", theme::border_style(false))],
@@ -211,9 +245,11 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(vec![Span::raw("Modified "), Span::raw(format::modified(*modified))]),
             Line::from(vec![Span::raw("Perms    "), Span::raw(format::mode(*mode))]),
         ],
-        // Unreachable until `image_preview` starts building this variant
-        // (wave C, task 10), which is also what fills this branch in.
-        Preview::Image(_) => todo!("wave C, task 10"),
+        // Already drawn above, before this match. The arm cannot be dropped
+        // —the match has to be exhaustive— and it is an empty body rather than
+        // a panic because an "unreachable" panic inside a drawing routine is a
+        // crash waiting for the day someone adds a second way in.
+        Preview::Image(_) => Vec::new(),
         Preview::Text(lines) => lines
             .iter()
             .map(|l| Line::raw(format::truncate_right(l, available)))
@@ -244,6 +280,46 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
     };
 
     frame.render_widget(Paragraph::new(body).block(block), area);
+}
+
+/// Draws an already rasterized image inside the preview panel.
+///
+/// It is apart from the rest because an image is not a `Line`: it is a widget
+/// that paints an area of its own and cannot go into the `Paragraph` that
+/// carries every other preview. The block is drawn here so that the frame and
+/// the title come out exactly like the rest's.
+fn render_image(frame: &mut Frame, area: Rect, block: Block<'_>, image: &ImagePreview) {
+    // The size in pixels goes in the frame and not in a line of the body: the
+    // image was rasterized to the whole inside of the panel, and stealing a
+    // row from it would leave it taller than the area it is drawn into, which
+    // is precisely the case where `ratatui_image` draws nothing at all.
+    let (width, height) = image.dims;
+    let block = block.title_bottom(
+        Line::styled(format!(" {width}×{height} "), theme::border_style(false)).right_aligned(),
+    );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    // Centered: `Resize::Fit` keeps the proportions, so what comes back is
+    // almost never exactly the panel, and piling the leftover space on one
+    // side reads as a drawing bug rather than as a preview.
+    let size = image.protocol.size();
+    let target = Rect {
+        x: inner.x + inner.width.saturating_sub(size.width) / 2,
+        y: inner.y + inner.height.saturating_sub(size.height) / 2,
+        width: size.width.min(inner.width),
+        height: size.height.min(inner.height),
+    };
+
+    // The panel may have shrunk since the image was rasterized —the terminal
+    // is resizable and the preview is only recomputed when the cursor moves—
+    // and in that case the widget refuses to draw rather than spill outside
+    // its area. `needs_placeholder` is the crate's own way of asking whether
+    // that is the case; when it is, the frame and the caption are all there is
+    // until the next computation.
+    if image.protocol.needs_placeholder(target).is_none() {
+        frame.render_widget(Image::new(&image.protocol).allow_clipping(true), target);
+    }
 }
 
 #[cfg(test)]
@@ -456,6 +532,205 @@ mod tests {
             Color::Red,
             "the size of a subfolder must be colored by its recursive size (50 GB → red), not \
              by the size of its own inode: row={row:?}"
+        );
+    }
+
+    // --- Images ------------------------------------------------------------
+
+    /// A square SVG without a single `<text>` in it: `resvg` is built with no
+    /// font support on purpose (see `Cargo.toml`), so a text would rasterize
+    /// to nothing and the test would be measuring something else.
+    // `r##"…"##` and not `r#"…"#`: a `fill="#204080"` closes the shorter one
+    // right in the middle of the attribute.
+    const SQUARE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+        <rect width="64" height="64" fill="#204080"/>
+        <circle cx="32" cy="32" r="24" fill="#e04020"/>
+    </svg>"##;
+
+    /// A real PNG on disk, `width` by `height`, with a gradient inside. The
+    /// gradient is not decoration: a flat color comes out as flat cells, and a
+    /// test that only asks "was anything drawn" could not tell that from an
+    /// empty panel.
+    fn write_png(path: &Path, width: u32, height: u32) {
+        let mut img = image::RgbaImage::new(width, height);
+        for (x, y, pixel) in img.enumerate_pixels_mut() {
+            *pixel = image::Rgba([(x * 255 / width) as u8, (y * 255 / height) as u8, 180, 255]);
+        }
+        img.save(path).unwrap();
+    }
+
+    #[test]
+    fn a_png_is_previewed_as_an_image() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("a.png");
+        write_png(&path, 120, 80);
+        let e = Entry::from_path(&path).unwrap();
+        match compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
+            // The size in pixels is the one of the file, not the one of the
+            // panel: it is what the caption of the frame shows.
+            Preview::Image(image) => assert_eq!(image.dims, (120, 80)),
+            other => panic!("expected Image, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_svg_is_previewed_as_an_image() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("logo.svg");
+        fs::write(&path, SQUARE_SVG).unwrap();
+        let e = Entry::from_path(&path).unwrap();
+        match compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
+            Preview::Image(image) => {
+                assert_eq!(image.dims.0, image.dims.1, "a square SVG must not come out stretched")
+            }
+            other => panic!("expected Image, got {other:?}"),
+        }
+    }
+
+    // The cap is the whole mitigation for decoding on the loop's thread: past
+    // it, the file is not even opened and it gets the same panel as any other
+    // binary.
+    #[test]
+    fn an_image_over_the_size_cap_falls_back_to_the_metadata_panel() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("huge.png");
+        // A sparse file: what is under test is a comparison against
+        // `entry.len`, and writing thirty-two real megabytes to check it would
+        // be a test nobody wants to run.
+        let f = fs::File::create(&path).unwrap();
+        f.set_len(PREVIEW_IMAGE_MAX_BYTES + 1).unwrap();
+        drop(f);
+
+        let e = Entry::from_path(&path).unwrap();
+        assert!(e.len > PREVIEW_IMAGE_MAX_BYTES, "precondition: it is over the cap");
+        match compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
+            Preview::Binary { kind, .. } => assert_eq!(kind, "PNG file"),
+            other => panic!("an image over the cap has to fall back to metadata, got {other:?}"),
+        }
+    }
+
+    // A file named `.png` holding something else is a normal case, not a
+    // failure: it falls back to the panel that any other binary gets, and it
+    // does not take the application down on the way.
+    #[test]
+    fn a_broken_image_falls_back_instead_of_panicking() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("truncated.png");
+        // The PNG signature and then nothing that makes sense: enough for the
+        // decoder to recognize the format and fail on it, which is where a
+        // panic would be easiest to write by accident.
+        fs::write(&path, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]).unwrap();
+
+        let e = Entry::from_path(&path).unwrap();
+        match compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
+            Preview::Binary { kind, .. } => assert_eq!(kind, "PNG file"),
+            other => panic!("a .png that is not one has to fall back to metadata, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_image_is_not_even_offered_to_the_decoder() {
+        let d = TempDir::new().unwrap();
+        fs::write(d.path().join("notes.txt"), b"plain text").unwrap();
+        let e = Entry::from_path(&d.path().join("notes.txt")).unwrap();
+        assert!(matches!(
+            compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())),
+            Preview::Text(_)
+        ));
+    }
+
+    // The panel has to come out with pixels in it and not just a frame. With
+    // the halfblocks protocol —the only one a `TestBackend` can show— every
+    // cell of the image is a half block carrying one row of pixels in the
+    // foreground and the other in the background, so "it was drawn" means half
+    // blocks in colors that are not the palette's. Which of the two halves
+    // `ratatui_image` writes is its own business (11.0.6 uses the lower one),
+    // so both count.
+    #[test]
+    fn the_image_panel_is_drawn_with_pixels_and_not_left_empty() {
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Color;
+
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("a.png");
+        write_png(&path, 120, 80);
+        let e = Entry::from_path(&path).unwrap();
+
+        let picker = Picker::halfblocks();
+        let preview = compute(&e, &test_ctx(&ListOptions::default(), 20, &picker));
+        assert!(matches!(preview, Preview::Image(_)), "precondition: it was previewed as an image");
+
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut app = crate::app::App::new(d.path().to_path_buf(), false, tx).unwrap();
+        app.preview = preview;
+
+        // 44x22 is exactly the panel whose inside is the 40x20 that `test_ctx`
+        // rasterized for: the border takes one column and one row on each side
+        // and the padding another column. Drawn into any other size, the image
+        // would be one built for a panel that is not the one on screen.
+        let mut t = ratatui::Terminal::new(TestBackend::new(44, 22)).unwrap();
+        t.draw(|f| render_preview(f, f.area(), &app)).unwrap();
+
+        let buf = t.backend().buffer();
+        let painted = buf
+            .content()
+            .iter()
+            .filter(|c| matches!(c.symbol(), "▀" | "▄") && matches!(c.fg, Color::Rgb(..)))
+            .count();
+        assert!(
+            painted >= 16,
+            "the panel came out with {painted} pixel cells: that is an empty frame, not a preview"
+        );
+        // The gradient of the source has to survive as different colors: a
+        // single flat color would also pass the count above, and it is what a
+        // preview that lost the image and kept the box would look like.
+        let mut colors: Vec<Color> = buf.content().iter().map(|c| c.fg).collect();
+        colors.sort_by_key(|c| format!("{c:?}"));
+        colors.dedup();
+        assert!(colors.len() > 4, "the drawn cells are all the same color: {colors:?}");
+
+        let rows: Vec<String> = (0..buf.area().height)
+            .map(|y| (0..buf.area().width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect();
+        assert!(
+            rows.iter().any(|r| r.contains("120×80")),
+            "the frame has to caption the size in pixels of the original: {rows:?}"
+        );
+    }
+
+    // The panel can shrink between the moment an image is rasterized and the
+    // moment it is drawn —the terminal is resizable and the preview is only
+    // recomputed when the cursor moves—. `ratatui_image` draws nothing at all
+    // when the image does not fit, and drawing nothing must not mean losing
+    // the frame and the name of the file too.
+    #[test]
+    fn an_image_drawn_into_a_panel_that_shrank_keeps_its_frame() {
+        use ratatui::backend::TestBackend;
+
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("wide.png");
+        write_png(&path, 400, 100);
+        let e = Entry::from_path(&path).unwrap();
+
+        let picker = Picker::halfblocks();
+        let preview = compute(&e, &test_ctx(&ListOptions::default(), 20, &picker));
+        assert!(matches!(preview, Preview::Image(_)), "precondition: it was previewed as an image");
+
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut app = crate::app::App::new(d.path().to_path_buf(), false, tx).unwrap();
+        app.preview = preview;
+
+        // Half the width it was rasterized for.
+        let mut t = ratatui::Terminal::new(TestBackend::new(22, 22)).unwrap();
+        t.draw(|f| render_preview(f, f.area(), &app)).unwrap();
+
+        let buf = t.backend().buffer();
+        let rows: Vec<String> = (0..buf.area().height)
+            .map(|y| (0..buf.area().width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect();
+        assert!(
+            rows[0].contains("wide.png"),
+            "the frame and the title have to survive a panel too small for the image: {rows:?}"
         );
     }
 }

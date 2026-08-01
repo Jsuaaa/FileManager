@@ -48,10 +48,13 @@ pub const MODAL_WIDTH_PROGRESS: u16 = 50;
 /// followed by the system error, and wrapping them makes them unreadable.
 pub const MODAL_WIDTH_REPORT: u16 = 70;
 
-/// The shortcut table lays out its rows against these column widths, so the
-/// box has to be wide enough for the longest one: otherwise `Wrap` splits it
-/// and the two-column layout stops meaning anything.
-pub const MODAL_WIDTH_HELP: u16 = 72;
+/// The shortcut table lays out its rows against the column widths below, so
+/// the box has to be wide enough for the longest one: otherwise `Wrap` splits
+/// it and the two-column layout stops meaning anything. It is the sum of the
+/// four columns (10 + 18 + 2 + 10 + 18 = 58) plus the two of border and the
+/// two of padding, and a couple to spare. Any wider and the table would float
+/// in a half-empty box.
+pub const MODAL_WIDTH_HELP: u16 = 64;
 
 /// Column widths of the shortcut table: the key, the action it performs, and
 /// the gap between the left and right halves. The renderer lays the rows out

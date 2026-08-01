@@ -8,9 +8,12 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::config::NEW_FILE_EXTENSIONS;
+use crate::terminal;
+
 use super::App;
 use super::editing::{delete_back, insert, move_left, move_right};
-use super::state::{Flow, Modal, Mode};
+use super::state::{Flow, Modal, Mode, PendingAction, Severity};
 
 /// What to do with the modal after processing a key. It exists to separate
 /// the buffer mutation (which needs `&mut self.mode`) from the reaction
@@ -91,6 +94,20 @@ impl App {
                 self.reload();
             }
 
+            // A terminal tab on the folder of the middle column, which is the
+            // one being looked at. The flag is what keeps the suite from
+            // opening tabs on the desktop of whoever runs it, the same reason
+            // `open_files` exists. Not being able to open one is an
+            // inconvenience that gets said in a toast, never a reason to take
+            // down a file manager.
+            KeyCode::Char('t') => {
+                if self.spawn_terminal
+                    && let Err(err) = terminal::open_here(&self.cwd)
+                {
+                    self.toast(format!("Could not open a terminal: {err}"), Severity::Warn);
+                }
+            }
+
             KeyCode::Char('/') => self.open_search(),
             KeyCode::Char('n') => self.jump_match(1),
             KeyCode::Char('N') => self.jump_match(-1),
@@ -107,8 +124,9 @@ impl App {
             KeyCode::Esc => self.marks.clear(),
             KeyCode::Char('?') => self.mode = Mode::Modal(Modal::Help),
 
-            // The four operations that change the disk. None of these keys
+            // The five operations that change the disk. None of these keys
             // runs anything: they all open a dialog and wait.
+            KeyCode::Char('a') => self.ask_create(),
             KeyCode::Char('r') => self.ask_rename(),
             KeyCode::Char('x') => self.cut(),
             KeyCode::Char('p') => self.ask_paste(),
@@ -166,9 +184,18 @@ impl App {
                     _ => Response::Nothing,
                 },
 
-                Modal::Input { buffer, cursor, .. } => match k.code {
+                Modal::Input { buffer, cursor, action, .. } => match k.code {
                     KeyCode::Esc => Response::Close,
                     KeyCode::Enter => Response::Confirm,
+                    // Picking the extension without leaving the dialog. Only
+                    // when something is being created: in the rename dialog
+                    // the name already has the extension its file has, and
+                    // swapping it for the next one on the list is not what
+                    // anybody was asking for by pressing Tab.
+                    KeyCode::Tab if matches!(action, PendingAction::Create(_)) => {
+                        cycle_extension(buffer, cursor);
+                        Response::Nothing
+                    }
                     KeyCode::Backspace => {
                         delete_back(buffer, cursor);
                         Response::Nothing
@@ -215,4 +242,38 @@ impl App {
         }
         Flow::Continue
     }
+}
+
+/// Swaps the name's extension for the next one in `NEW_FILE_EXTENSIONS`, and
+/// adds the first one if it does not carry any yet. It is what `Tab` does in
+/// the "New file" dialog: choosing the extension without leaving it, without
+/// remembering how it is spelled and without a second menu.
+fn cycle_extension(buffer: &mut String, cursor: &mut usize) {
+    let next = match NEW_FILE_EXTENSIONS.iter().position(|e| ends_with_extension(buffer, e)) {
+        Some(i) => {
+            // The one it has comes off before the next one goes on: without
+            // this, Tab would pile them up ("notes.md.txt"). The list wraps
+            // around, so holding Tab down goes over it again and again.
+            let current = NEW_FILE_EXTENSIONS[i];
+            buffer.truncate(buffer.len() - current.len() - 1);
+            NEW_FILE_EXTENSIONS[(i + 1) % NEW_FILE_EXTENSIONS.len()]
+        }
+        None => NEW_FILE_EXTENSIONS[0],
+    };
+    buffer.push('.');
+    buffer.push_str(next);
+    // Right before the dot, which is where the name goes on being written:
+    // the same place `text::cursor_before_extension` leaves it when renaming.
+    // It is computed from the extension just written instead of asking that
+    // function because of the name that is still empty: on ".md" the rename
+    // rule reads the leading dot as a hidden file —and it is right to, that is
+    // what ".gitignore" is— and sends the cursor to the end, where whatever
+    // gets typed would land after the extension (".mdnotes").
+    *cursor = buffer.len() - next.len() - 1;
+}
+
+/// Does this name end in this extension? The dot is part of the question: "sh"
+/// is the extension of "run.sh", but not of "bash".
+fn ends_with_extension(name: &str, extension: &str) -> bool {
+    name.strip_suffix(extension).is_some_and(|rest| rest.ends_with('.'))
 }

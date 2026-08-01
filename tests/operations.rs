@@ -2,9 +2,9 @@
 //!
 //! The property this suite watches over above any other: **nothing touches the
 //! disk without the user having confirmed it first**. That is why each one of
-//! the four operations —rename, paste, Trash and permanent deletion— has its
-//! own `Esc` test here, checking that cancelling leaves the disk exactly as it
-//! was.
+//! the five operations —create, rename, paste, Trash and permanent deletion—
+//! has its own `Esc` test here, checking that cancelling leaves the disk
+//! exactly as it was.
 //!
 //! No test sends anything to the Trash for real: `trash::delete` moves the
 //! file to `~/.Trash`, that is, OUTSIDE the `TempDir`, and a suite must not
@@ -42,6 +42,9 @@ fn app_in(dir: &Path) -> (App, Receiver<AppEvent>) {
     let mut app = App::new(dir.to_path_buf(), false, tx).unwrap();
     // The tests do not open system applications.
     app.open_files = false;
+    // Nor terminal tabs: a suite must not open windows on the desktop of
+    // whoever runs it.
+    app.spawn_terminal = false;
     (app, rx)
 }
 
@@ -160,6 +163,178 @@ fn escape_cancels_the_rename_without_touching_the_disk() {
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
         .collect();
     assert_eq!(left, vec!["a.txt"], "and no other one has appeared");
+}
+
+// --- Creating ---------------------------------------------------------------
+
+#[test]
+fn creating_asks_first_and_tab_picks_the_extension() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('a'));
+    match &app.mode {
+        Mode::Modal(Modal::Input { title, buffer, cursor, action }) => {
+            assert_eq!(title, "New file");
+            assert_eq!(buffer, "", "the buffer starts out empty: there is nothing to correct");
+            assert_eq!(*cursor, 0);
+            match action {
+                PendingAction::Create(dir) => assert_eq!(dir.as_path(), d.path()),
+                other => panic!("it should be creating inside cwd: {other:?}"),
+            }
+        }
+        other => panic!("it should have opened the input modal: {other:?}"),
+    }
+
+    type_text(&mut app, "notes");
+    app.on_event(special(KeyCode::Tab));
+    match &app.mode {
+        Mode::Modal(Modal::Input { buffer, cursor, .. }) => {
+            assert_eq!(buffer, "notes.md", "Tab adds the first extension of the list");
+            assert_eq!(*cursor, 5, "and leaves the cursor right before the dot");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "nothing has been created yet");
+
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(d.path().join("notes.md").is_file(), "the file is on disk with the chosen extension");
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(app.selected().unwrap().name, "notes.md", "and the cursor is sitting on it");
+    assert_eq!(toast_text(&app), "Created \"notes.md\"");
+}
+
+#[test]
+fn tab_goes_round_the_list_of_extensions() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('a'));
+    type_text(&mut app, "notes");
+    let mut seen = Vec::new();
+    for _ in 0..13 {
+        app.on_event(special(KeyCode::Tab));
+        match &app.mode {
+            Mode::Modal(Modal::Input { buffer, .. }) => seen.push(buffer.clone()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    assert_eq!(&seen[..3], ["notes.md", "notes.txt", "notes.rs"], "each Tab swaps it for the next one");
+    assert_eq!(seen[12], "notes.md", "and the list wraps around: {seen:?}");
+    assert!(
+        seen.iter().all(|b| b.matches('.').count() == 1),
+        "the extension is swapped, never piled up: {seen:?}"
+    );
+}
+
+/// `Tab` belongs to the creation dialog. In the rename one the name already
+/// carries the extension of its file, and swapping it for the next one on a
+/// list is not what anybody was asking for by pressing Tab.
+#[test]
+fn tab_does_nothing_in_the_rename_dialog() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+
+    let (mut app, _rx) = app_in(d.path());
+    app.on_event(key('r'));
+    app.on_event(special(KeyCode::Tab));
+
+    match &app.mode {
+        Mode::Modal(Modal::Input { buffer, cursor, .. }) => {
+            assert_eq!(buffer, "a.txt", "the name has not been touched");
+            assert_eq!(*cursor, 1, "nor the cursor");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn escape_cancels_the_creation_without_touching_the_disk() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('a'));
+    type_text(&mut app, "notes");
+    app.on_event(special(KeyCode::Tab));
+    app.on_event(special(KeyCode::Esc));
+
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "the folder is still empty");
+}
+
+#[test]
+fn a_trailing_slash_creates_a_folder() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('a'));
+    type_text(&mut app, "docs/");
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(d.path().join("docs").is_dir(), "the trailing slash is what asks for a folder");
+    assert_eq!(app.selected().unwrap().name, "docs");
+    assert_eq!(toast_text(&app), "Created \"docs/\"");
+}
+
+/// `docs/notes.md` creates the two of them, and the cursor lands on the one
+/// that the middle column really shows, which is the folder: the file is one
+/// `l` away.
+#[test]
+fn creating_inside_a_folder_that_does_not_exist_makes_it_on_the_way() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(key('a'));
+    type_text(&mut app, "docs/notes.md");
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(d.path().join("docs/notes.md").is_file());
+    assert_eq!(app.selected().unwrap().name, "docs", "the cursor lands on what can be seen");
+    assert_eq!(toast_text(&app), "Created \"docs/notes.md\"");
+}
+
+#[test]
+fn creating_over_a_name_that_is_taken_says_so_and_touches_nothing() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("notes.md"), b"content worth keeping").unwrap();
+
+    let (mut app, _rx) = app_in(d.path());
+    app.on_event(key('a'));
+    type_text(&mut app, "notes.md");
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(
+        fs::read(d.path().join("notes.md")).unwrap(),
+        b"content worth keeping",
+        "what was already there has not been emptied out"
+    );
+    assert!(
+        toast_text(&app).starts_with("Could not create"),
+        "and it says why: {}",
+        toast_text(&app)
+    );
+}
+
+// --- A terminal here --------------------------------------------------------
+
+/// `t` is behind `spawn_terminal` for the same reason `l` is behind
+/// `open_files`: a suite must not open tabs on the desktop of whoever runs it.
+/// What is checked here is that with the flag off the key is inert —it neither
+/// launches anything nor complains— and that it never takes the application
+/// down. That it really opens a tab was checked by hand.
+#[test]
+fn the_terminal_key_launches_nothing_with_the_flag_off() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+    assert!(!app.spawn_terminal, "the suite turns it off");
+
+    assert!(matches!(app.on_event(key('t')), Flow::Continue));
+
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.toast.is_none(), "there is nothing to say: {}", toast_text(&app));
 }
 
 // --- Trash ------------------------------------------------------------------

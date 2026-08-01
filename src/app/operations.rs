@@ -47,6 +47,18 @@ impl App {
         });
     }
 
+    /// `a`: asks for the name of the new entry. The buffer starts out empty
+    /// —unlike renaming there is nothing to correct here— and `Tab` fills in
+    /// the extension, which is `on_key_modal`'s job.
+    pub(super) fn ask_create(&mut self) {
+        self.mode = Mode::Modal(Modal::Input {
+            title: "New file".to_string(),
+            buffer: String::new(),
+            cursor: 0,
+            action: PendingAction::Create(self.cwd.clone()),
+        });
+    }
+
     /// `x`: saves the targets in the clipboard. It does not touch the disk;
     /// what moves is `p`, and only after it has been confirmed.
     pub(super) fn cut(&mut self) {
@@ -281,10 +293,28 @@ impl App {
     }
 
     /// Creates the entry the "New file" dialog asked for, puts the cursor on
-    /// it and says so. Filled in by wave C, task 9.
+    /// it and says so. Instantaneous, like renaming: no thread and no progress
+    /// bar.
     fn create_now(&mut self, dir: &Path, name: &str) {
-        let _ = (dir, name);
-        todo!("wave C, task 9")
+        match ops::create(dir, name) {
+            Ok(path) => {
+                // The folder has one entry more, so its computed size is no
+                // longer the right one; `invalidate` takes the ancestors —`cwd`
+                // among them— along with it.
+                self.sizes.invalidate(&path);
+                self.reload();
+                if self.select_path(&visible_ancestor(&path, dir)) {
+                    self.update_preview();
+                    self.request_visible_sizes();
+                }
+                // What is echoed back is the name as it was typed, not the one
+                // of the created entry: with "docs/notes.md" the second one
+                // would be "notes.md" and would leave out precisely the part
+                // that is worth confirming, which is where it went.
+                self.toast(format!("Created \"{name}\""), Severity::Info);
+            }
+            Err(err) => self.toast(format!("Could not create: {err}"), Severity::Danger),
+        }
     }
 
     /// Waits for the in-flight file operation to finish, if there is one.
@@ -292,5 +322,17 @@ impl App {
         if let Some(h) = self.op.take() {
             let _ = h.join();
         }
+    }
+}
+
+/// What the cursor lands on after creating: the new entry itself, or —when it
+/// was made inside folders— the outermost of them, which is the one the middle
+/// column shows. "docs/notes.md" leaves the cursor on "docs", which is where
+/// the eye is going to look for what has just been created; the file is one
+/// `l` away.
+fn visible_ancestor(created: &Path, dir: &Path) -> PathBuf {
+    match created.strip_prefix(dir).ok().and_then(|rest| rest.components().next()) {
+        Some(first) => dir.join(first),
+        None => created.to_path_buf(),
     }
 }
