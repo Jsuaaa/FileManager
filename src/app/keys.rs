@@ -9,7 +9,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{CLAUDE_COMMAND, NEW_FILE_EXTENSIONS};
-use crate::terminal::{self, Opened};
+use crate::terminal::{self, Placement};
 
 use super::App;
 use super::editing::{delete_back, insert, move_left, move_right};
@@ -118,13 +118,14 @@ impl App {
             // that never started.
             KeyCode::Char('C') => {
                 if self.spawn_terminal {
-                    let opened = terminal::run_here(&self.cwd, Some(&claude_command()));
+                    let opened =
+                        terminal::run_here(&self.cwd, Some(&claude_command()), Placement::Tab);
                     match opened {
-                        Ok(Opened::Ran) => {}
-                        Ok(Opened::WithoutCommand) => self.toast(
+                        Ok(opened) if !opened.ran_command => self.toast(
                             "The tab opened, but FM_TERMINAL has no {cmd}: the command did not run",
                             Severity::Warn,
                         ),
+                        Ok(_) => {}
                         Err(err) => {
                             self.toast(format!("Could not open a terminal: {err}"), Severity::Warn);
                         }
@@ -185,6 +186,11 @@ impl App {
             match modal {
                 // The help decides nothing: it closes with whatever key.
                 Modal::Help => Response::Close,
+
+                // Scaffolding: nothing builds either of these two yet, so
+                // neither arm is reachable. Task 5 writes them.
+                Modal::Choice { .. } => todo!("task 5"),
+                Modal::Running { .. } => todo!("task 5"),
 
                 // While the thread is working there is nothing to confirm, and
                 // closing the dialog would allow a second operation to be

@@ -7,6 +7,7 @@ use std::thread;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 
+use crate::command::Output;
 use crate::config::TICK;
 use crate::fs::ops::OpOutcome;
 use crate::fs::sizer::SizeState;
@@ -22,6 +23,11 @@ pub enum AppEvent {
     SearchBatch { paths: Vec<PathBuf>, done: bool, truncated: bool },
     OpProgress { done: u64, total: u64 },
     OpDone { outcomes: Vec<OpOutcome>, label: String },
+    /// What the command `t` launched left behind. It comes back through this
+    /// channel and not as a return value for the same reason the file
+    /// operations do: the loop goes on drawing —and answering `Esc`— while a
+    /// build that takes three minutes runs.
+    CommandDone { output: Output },
     Tick,
 }
 

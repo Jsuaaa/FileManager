@@ -282,6 +282,9 @@ impl App {
                 };
                 Flow::Continue
             }
+            // Scaffolding: nothing sends this yet. Task 5 turns it into the
+            // report —or the toast— that closes an inline command.
+            AppEvent::CommandDone { .. } => todo!("task 5"),
             AppEvent::Tick => {
                 self.frame = self.frame.wrapping_add(1);
                 if let Some(t) = &mut self.toast {

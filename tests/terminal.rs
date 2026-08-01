@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use fm::terminal::{Launcher, Opened, command_for, detect, outcome_for};
+use fm::terminal::{Launcher, Placement, command_for, detect, outcome_for};
 
 /// A folder name that is a valid AppleScript injection: a double quote closes
 /// the string literal, `&` concatenates, and `do shell script` runs whatever
@@ -99,7 +99,7 @@ fn an_empty_fm_terminal_is_not_an_override() {
 
 #[test]
 fn ghostty_is_asked_over_osascript_with_the_folder_as_the_last_argument() {
-    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "osascript");
     let (folder, script) = args.split_last().expect("the folder goes at the end");
@@ -124,7 +124,7 @@ fn ghostty_is_asked_over_osascript_with_the_folder_as_the_last_argument() {
 #[test]
 fn iterm2_and_terminal_app_are_asked_over_osascript_too() {
     for launcher in [Launcher::ITerm2, Launcher::AppleTerminal] {
-        let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+        let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
         assert_eq!(program, "osascript", "{launcher:?}");
         assert_eq!(args.last().map(String::as_str), Some("/tmp/work"), "{launcher:?}");
         assert!(
@@ -141,7 +141,7 @@ fn iterm2_and_terminal_app_are_asked_over_osascript_too() {
 fn a_hostile_folder_name_does_not_get_into_the_applescript() {
     for launcher in APPLESCRIPT_LAUNCHERS {
         for run in [None, Some(CLAUDE)] {
-            let (_, args) = command_for(&launcher, Path::new(HOSTILE), run);
+            let (_, args) = command_for(&launcher, Path::new(HOSTILE), run, Placement::Tab);
             let (script, argv) = script_and_argv(&args);
 
             assert_eq!(
@@ -165,7 +165,7 @@ fn a_hostile_folder_name_does_not_get_into_the_applescript() {
 #[test]
 fn the_custom_command_puts_the_folder_where_the_braces_are() {
     let launcher = Launcher::Custom("wezterm start --cwd {}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start", "--cwd", "/tmp/work"]);
@@ -176,7 +176,7 @@ fn the_custom_command_puts_the_folder_where_the_braces_are() {
 #[test]
 fn a_custom_command_with_no_braces_gets_the_folder_at_the_end() {
     let launcher = Launcher::Custom("alacritty --working-directory".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "alacritty");
     assert_eq!(args, vec!["--working-directory", "/tmp/work"]);
@@ -188,12 +188,12 @@ fn a_custom_command_with_no_braces_gets_the_folder_at_the_end() {
 #[test]
 fn the_folder_of_a_custom_command_is_always_a_single_argument() {
     let launcher = Launcher::Custom("wezterm start --cwd={}".to_string());
-    let (program, args) = command_for(&launcher, Path::new(HOSTILE), None);
+    let (program, args) = command_for(&launcher, Path::new(HOSTILE), None, Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start".to_string(), format!("--cwd={HOSTILE}")]);
 
-    let (_, args) = command_for(&launcher, Path::new("/tmp/two words"), None);
+    let (_, args) = command_for(&launcher, Path::new("/tmp/two words"), None, Placement::Tab);
     assert_eq!(args, vec!["start", "--cwd=/tmp/two words"]);
 }
 
@@ -205,7 +205,7 @@ fn the_folder_of_a_custom_command_is_always_a_single_argument() {
 /// replaced the shell with it.
 #[test]
 fn ghostty_runs_the_command_through_initial_input_and_gets_it_as_an_argument() {
-    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), Some(CLAUDE));
+    let (program, args) = command_for(&Launcher::Ghostty, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
 
     assert_eq!(program, "osascript");
     let (script, argv) = script_and_argv(&args);
@@ -233,7 +233,7 @@ fn ghostty_runs_the_command_through_initial_input_and_gets_it_as_an_argument() {
 #[test]
 fn iterm2_and_terminal_app_write_the_command_behind_the_cd() {
     for launcher in [Launcher::ITerm2, Launcher::AppleTerminal] {
-        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE));
+        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
         let (script, argv) = script_and_argv(&args);
 
         assert_eq!(argv, ["/tmp/work", CLAUDE], "{launcher:?}");
@@ -255,7 +255,7 @@ fn iterm2_and_terminal_app_write_the_command_behind_the_cd() {
 #[test]
 fn a_command_with_quotes_does_not_get_into_the_applescript_either() {
     for launcher in APPLESCRIPT_LAUNCHERS {
-        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND));
+        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND), Placement::Tab);
         let (script, argv) = script_and_argv(&args);
 
         assert_eq!(
@@ -273,7 +273,7 @@ fn a_command_with_quotes_does_not_get_into_the_applescript_either() {
 #[test]
 fn the_custom_command_puts_the_command_where_cmd_is() {
     let launcher = Launcher::Custom("wezterm start --cwd {} -- {cmd}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE));
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start", "--cwd", "/tmp/work", "--", CLAUDE]);
@@ -285,7 +285,7 @@ fn the_custom_command_puts_the_command_where_cmd_is() {
 #[test]
 fn the_command_of_a_custom_command_is_always_a_single_argument() {
     let launcher = Launcher::Custom("emu --cwd={} --command={cmd}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND));
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(QUOTED_COMMAND), Placement::Tab);
 
     assert_eq!(program, "emu");
     assert_eq!(args, vec!["--cwd=/tmp/work".to_string(), format!("--command={QUOTED_COMMAND}")]);
@@ -299,9 +299,9 @@ fn the_command_of_a_custom_command_is_always_a_single_argument() {
 fn a_custom_command_with_no_cmd_placeholder_says_so_instead_of_swallowing_it() {
     let launcher = Launcher::Custom("kitty --directory {}".to_string());
 
-    assert_eq!(outcome_for(&launcher, Some(CLAUDE)), Opened::WithoutCommand);
+    assert!(!outcome_for(&launcher, Some(CLAUDE), Placement::Tab).ran_command);
 
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE));
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), Some(CLAUDE), Placement::Tab);
     assert_eq!(program, "kitty");
     assert_eq!(args, vec!["--directory", "/tmp/work"], "the tab still opens where it was asked");
     assert!(
@@ -315,14 +315,17 @@ fn a_custom_command_with_no_cmd_placeholder_says_so_instead_of_swallowing_it() {
 #[test]
 fn a_command_that_lands_is_not_reported_as_lost() {
     for launcher in APPLESCRIPT_LAUNCHERS {
-        assert_eq!(outcome_for(&launcher, Some(CLAUDE)), Opened::Ran, "{launcher:?}");
-        assert_eq!(outcome_for(&launcher, None), Opened::Ran, "{launcher:?}");
+        assert!(outcome_for(&launcher, Some(CLAUDE), Placement::Tab).ran_command, "{launcher:?}");
+        assert!(outcome_for(&launcher, None, Placement::Tab).ran_command, "{launcher:?}");
     }
     let with_cmd = Launcher::Custom("kitty --directory {} -e {cmd}".to_string());
-    assert_eq!(outcome_for(&with_cmd, Some(CLAUDE)), Opened::Ran);
+    assert!(outcome_for(&with_cmd, Some(CLAUDE), Placement::Tab).ran_command);
 
     let without_cmd = Launcher::Custom("kitty --directory {}".to_string());
-    assert_eq!(outcome_for(&without_cmd, None), Opened::Ran, "no command, nothing to warn about");
+    assert!(
+        outcome_for(&without_cmd, None, Placement::Tab).ran_command,
+        "no command, nothing to warn about"
+    );
 }
 
 /// `open_here` is `run_here(dir, None)`, so what `t` sends is what this builds
@@ -337,7 +340,7 @@ fn with_nothing_to_run_the_tab_is_the_one_t_has_always_opened() {
         Launcher::Custom("wezterm start --cwd={} {cmd}".to_string()),
     ];
     for launcher in launchers {
-        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+        let (_, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
         assert!(
             args.last().is_some_and(|a| a.ends_with("/tmp/work")),
@@ -359,7 +362,7 @@ fn with_nothing_to_run_the_tab_is_the_one_t_has_always_opened() {
 #[test]
 fn with_nothing_to_run_the_word_that_carried_the_command_goes_with_it() {
     let launcher = Launcher::Custom("wezterm start --cwd={} {cmd}".to_string());
-    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None);
+    let (program, args) = command_for(&launcher, Path::new("/tmp/work"), None, Placement::Tab);
 
     assert_eq!(program, "wezterm");
     assert_eq!(args, vec!["start", "--cwd=/tmp/work"]);
@@ -371,7 +374,7 @@ fn with_nothing_to_run_the_word_that_carried_the_command_goes_with_it() {
 #[test]
 fn a_folder_named_like_the_placeholders_is_still_just_a_folder() {
     let launcher = Launcher::Custom("wezterm start --cwd={} {cmd}".to_string());
-    let (_, args) = command_for(&launcher, Path::new("/tmp/{cmd}"), Some(CLAUDE));
+    let (_, args) = command_for(&launcher, Path::new("/tmp/{cmd}"), Some(CLAUDE), Placement::Tab);
 
     assert_eq!(args, vec!["start".to_string(), "--cwd=/tmp/{cmd}".to_string(), CLAUDE.to_string()]);
 }

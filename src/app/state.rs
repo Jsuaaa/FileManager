@@ -39,6 +39,17 @@ pub enum PendingAction {
     Paste { items: Vec<PathBuf>, dest: PathBuf },
     Trash(Vec<PathBuf>),
     DeletePermanent(Vec<PathBuf>),
+    /// Run a shell command in this folder; the command is what the dialog's
+    /// buffer holds. It goes through the same gate as the five that change the
+    /// disk, and for the same reason: a command can do anything any of them
+    /// does. What is different is that the text of the dialog **is** the
+    /// action — there is no summary to read, because what gets read is the
+    /// command exactly as it is going to run.
+    RunCommand(PathBuf),
+    /// Open a terminal on this folder, with `command` running in it when there
+    /// is one. Where it opens is the choice dialog's answer, and it arrives as
+    /// the key that was pressed.
+    OpenTerminal { dir: PathBuf, command: Option<String> },
 }
 
 #[derive(Debug, Clone)]
@@ -66,10 +77,34 @@ pub enum Modal {
         buffer: String,
         action: PendingAction,
     },
+    /// One question, one key, one answer: the dialog `T` and `C` open to ask
+    /// whether the terminal goes in a tab or in a split.
+    Choice {
+        title: String,
+        /// One row per option: the key that picks it and what it does.
+        options: Vec<(char, String)>,
+        /// The key that was pressed, written by `on_key_modal` just before
+        /// confirming. It is what lets the answer reach `App::confirm` through
+        /// the very channel an `Input` uses for its text, instead of widening
+        /// the signature of the only door that reaches the disk.
+        picked: Option<char>,
+        action: PendingAction,
+    },
     Progress {
         label: String,
         done: u64,
         total: u64,
+    },
+    /// A command is running and there is nothing to measure: a shell says
+    /// nothing about how far along it is, so this is a spinner and not the
+    /// percentage `Progress` draws.
+    Running {
+        command: String,
+        /// Ticks since it started, which is what animates the spinner. It is
+        /// counted inside the modal —and by `on_event(Tick)`, exactly as the
+        /// toast counts its own— so that drawing one needs nothing but the
+        /// modal itself.
+        frames: usize,
     },
     Report {
         title: String,

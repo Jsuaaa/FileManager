@@ -259,6 +259,10 @@ impl App {
                     "moved to Trash",
                 );
             }
+            // Scaffolding: no key builds either of these two yet. Task 5 wires
+            // them, and only then does `t` stop opening a tab.
+            (PendingAction::RunCommand(_), _) => todo!("task 5"),
+            (PendingAction::OpenTerminal { .. }, _) => todo!("task 5"),
             (PendingAction::DeletePermanent(items), _) => {
                 let n = items.len();
                 self.spawn_op(

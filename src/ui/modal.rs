@@ -167,6 +167,10 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
         Modal::Help => {
             draw_modal(frame, area, "Shortcuts", Severity::Info, help_lines(), MODAL_WIDTH_HELP);
         }
+        // Scaffolding: nothing builds either of these two yet, so neither arm
+        // is reachable. Task 4 draws them.
+        Modal::Choice { .. } => todo!("task 4"),
+        Modal::Running { .. } => todo!("task 4"),
     }
 }
 

@@ -135,6 +135,22 @@ const FOLDER_PLACEHOLDER: &str = "{}";
 /// silence, hence [`Opened::WithoutCommand`].
 const COMMAND_PLACEHOLDER: &str = "{cmd}";
 
+/// Where the terminal opens. It is what the dialog `T` and `C` put up asks,
+/// and the reason it is asked at all: working with Claude Code beside the file
+/// manager means a split of the tab that is already open, not a tab that
+/// covers it.
+///
+/// The two directions are the ones the program navigates with —`l` goes right
+/// and `j` goes down everywhere else in it— so there is no second vocabulary
+/// to learn. Left and up are not here because nobody asked for them: the
+/// window manager is Ghostty's, not this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Tab,
+    SplitRight,
+    SplitDown,
+}
+
 /// How this machine is asked for a new terminal tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launcher {
@@ -189,7 +205,17 @@ pub fn detect(fm_terminal: Option<&str>, term_program: Option<&str>) -> Option<L
 /// Each emulator has one script per case rather than one script with holes in
 /// it: what gets sent is then readable in full, right here, and nothing about
 /// the tab that `t` has always opened changes when `run` is `None`.
-pub fn command_for(launcher: &Launcher, dir: &Path, run: Option<&str>) -> (String, Vec<String>) {
+pub fn command_for(
+    launcher: &Launcher,
+    dir: &Path,
+    run: Option<&str>,
+    at: Placement,
+) -> (String, Vec<String>) {
+    // Scaffolding: every placement still builds the tab it has always built.
+    // The split scripts are the next commit's, and until they land
+    // `outcome_for` is already answering `as_placed: false` for them, so
+    // nothing is promised that is not delivered.
+    let _ = at;
     let folder = dir.to_string_lossy().to_string();
     match (launcher, run) {
         (Launcher::Ghostty, None) => osascript(GHOSTTY_SCRIPT, folder, None),
@@ -281,30 +307,33 @@ fn expand(word: &str, folder: &str, command: &str) -> String {
     out
 }
 
-/// What came of asking for a tab.
+/// What came of asking for a terminal. Two answers and not one, because two
+/// independent things can come out half right and neither of them may be the
+/// one that gets swallowed: an `FM_TERMINAL` with no `{cmd}` that is asked for
+/// a split fails at both at once, and an enum would have had to pick which one
+/// to keep quiet about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Opened {
-    /// The tab opened, and the command —if there was one— went with it.
-    Ran,
-    /// The tab opened, but there was nowhere to put the command: an
-    /// `FM_TERMINAL` without `{cmd}` says where the folder goes and nothing
-    /// else. It is not a failure —the tab is there— but it cannot be silent
-    /// either: whoever pressed the key is waiting for a session that never
-    /// started.
-    WithoutCommand,
+pub struct Opened {
+    /// The command went with it, or there was none to lose. `false` is an
+    /// `FM_TERMINAL` that says where the folder goes and nothing else: the tab
+    /// is there, so it is not a failure, but staying quiet would leave whoever
+    /// pressed the key waiting for a session that never started.
+    pub ran_command: bool,
+    /// It opened where it was asked to. `false` is a split that came out a
+    /// tab, which is what every launcher that cannot split answers.
+    pub as_placed: bool,
 }
 
-/// What [`run_here`] will report if the tab opens, worked out without spawning
-/// anything so that it can be tested. The three known emulators always have
-/// somewhere to put a command; an `FM_TERMINAL` only has one if it says where
-/// with `{cmd}`.
-pub fn outcome_for(launcher: &Launcher, run: Option<&str>) -> Opened {
-    match launcher {
-        Launcher::Custom(template) if run.is_some() && !takes_command(template) => {
-            Opened::WithoutCommand
-        }
-        _ => Opened::Ran,
-    }
+/// What [`run_here`] will report if the terminal opens, worked out without
+/// spawning anything so that it can be tested. The three known emulators always
+/// have somewhere to put a command; an `FM_TERMINAL` only has one if it says
+/// where with `{cmd}`.
+pub fn outcome_for(launcher: &Launcher, run: Option<&str>, at: Placement) -> Opened {
+    let ran_command = match launcher {
+        Launcher::Custom(template) => run.is_none() || takes_command(template),
+        _ => true,
+    };
+    Opened { ran_command, as_placed: at == Placement::Tab }
 }
 
 /// Whether an `FM_TERMINAL` template says where the command goes. It asks the
@@ -319,7 +348,7 @@ fn takes_command(template: &str) -> bool {
 /// being able to open a terminal is an inconvenience, never a reason to take
 /// down a file manager. Succeeding is not always the end of the story either,
 /// which is what [`Opened`] is for.
-pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
+pub fn run_here(dir: &Path, run: Option<&str>, at: Placement) -> Result<Opened, String> {
     let fm_terminal = std::env::var("FM_TERMINAL").ok();
     let term_program = std::env::var("TERM_PROGRAM").ok();
     let launcher = detect(fm_terminal.as_deref(), term_program.as_deref()).ok_or_else(|| {
@@ -328,7 +357,7 @@ pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
             term_program.as_deref().unwrap_or("TERM_PROGRAM is not set"),
         )
     })?;
-    let (program, args) = command_for(&launcher, dir, run);
+    let (program, args) = command_for(&launcher, dir, run, at);
 
     // The three streams go to /dev/null: the child inherits ours, and ours is
     // the alternate screen with the interface drawn on it. One line of
@@ -350,14 +379,15 @@ pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| outcome_for(&launcher, run))
+        .map(|_| outcome_for(&launcher, run, at))
         .map_err(|e| format!("{program}: {e}"))
 }
 
 /// Opens a terminal tab on `dir` with nothing running in it, which is what `t`
-/// has always done: [`run_here`] with no command, down to the last argument.
-/// It stays as its own function because there is no second outcome to report
-/// when there was no command to lose.
+/// used to do and `T` does now: [`run_here`] with no command and in a tab, down
+/// to the last argument. It stays as its own function because there is nothing
+/// to report back when there was neither a command to lose nor a split to fail
+/// at.
 pub fn open_here(dir: &Path) -> Result<(), String> {
-    run_here(dir, None).map(|_| ())
+    run_here(dir, None, Placement::Tab).map(|_| ())
 }

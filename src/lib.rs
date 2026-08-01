@@ -5,6 +5,7 @@
 //! tests in `tests/` can build a real `App`, something a binary-only crate
 //! does not allow.
 pub mod app;
+pub mod command;
 pub mod config;
 pub mod event;
 pub mod fs;
