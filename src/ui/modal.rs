@@ -185,6 +185,16 @@ struct HelpSection {
 // sections is what a row can no longer outgrow: nothing to align by hand, and
 // nothing long enough to wrap.
 //
+// The two halves of a block do not hold the same number of rows any more:
+// "FILES" has eight against the six of "MOVE". A row whose left half is empty
+// still pays for it in full, with as many blank columns as a key and an action
+// would have taken, so that the key to its right lands under the keys of the
+// rows above it; starting at column zero instead, the last rows of "FILES"
+// would read as rows of "MOVE" with a very long key. The opposite case costs
+// nothing: a row with nothing to its right stops right after its action,
+// because trailing blanks add width that `Wrap` counts without adding anything
+// to read.
+//
 // The rows say what the key does, not what the code calls it: "out / into"
 // instead of "leave/enter", "delete forever" instead of "permanent deletion",
 // "filter here" and "search subtree" instead of one line asking you to decode
@@ -201,6 +211,13 @@ struct HelpSection {
 // 90×25 terminal —the ones telling the Trash apart from irreversible deletion
 // and saying how to quit— and nothing warned about it. What is gone now is the
 // cause of the wrapping, not the reason for counting rows.
+//
+// What is left of that room is one line. The table is twenty logical lines and
+// a 90×25 terminal —the size the test fixes— has room for twenty-one, because
+// `draw_modal` clips the box to the height of the screen minus two. Two more
+// rows in the taller half of any block leave "q  ^c quit" outside the box
+// again, and again without a word. A seventh section is no longer something
+// that can be added without finding it the room first.
 const HELP: [[HelpSection; 2]; 3] = [
     [
         HelpSection {
@@ -218,7 +235,9 @@ const HELP: [[HelpSection; 2]; 3] = [
             title: "FILES",
             rows: &[
                 ("a", "new file"),
+                ("A", "new folder"),
                 ("r", "rename"),
+                ("y", "copy to clipboard"),
                 ("x", "cut"),
                 ("p", "paste here"),
                 ("d", "move to Trash"),
@@ -251,7 +270,12 @@ const HELP: [[HelpSection; 2]; 3] = [
         },
         HelpSection {
             title: "APP",
-            rows: &[("t", "terminal here"), ("?", "this help"), ("q  ^c", "quit")],
+            rows: &[
+                ("t", "terminal here"),
+                ("C", "Claude Code here"),
+                ("?", "this help"),
+                ("q  ^c", "quit"),
+            ],
         },
     ],
 ];

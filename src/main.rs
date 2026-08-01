@@ -121,8 +121,11 @@ OPTIONS:
 
 ENVIRONMENT:
     FM_TERMINAL         command that \"t\" runs to open a terminal here, with
-                        {} standing for the folder. Overrides the terminal
+                        {} standing for the folder and an optional {cmd} for
+                        the command to run in it. Overrides the terminal
                         detected from TERM_PROGRAM.
+    FM_CLAUDE           command that \"C\" runs in the terminal tab it opens
+                        (default: claude).
     FM_IMAGE_PROTOCOL   set to \"halfblocks\" to draw image previews with
                         unicode blocks instead of the terminal's graphics
                         protocol.
@@ -156,5 +159,17 @@ mod tests {
         assert!(t.contains("fm [OPTIONS] [DIRECTORY]"));
         assert!(t.contains("--icons"));
         assert!(t.contains("-h, --help"));
+    }
+
+    // Every environment variable the application reads has to be listed here:
+    // one that only exists in the source is one nobody is going to find, and
+    // these three are the whole answer to "it does not do what I want on my
+    // terminal".
+    #[test]
+    fn the_help_documents_every_environment_variable_that_is_read() {
+        let t = help_text();
+        for var in ["FM_TERMINAL", "FM_CLAUDE", "FM_IMAGE_PROTOCOL"] {
+            assert!(t.contains(var), "--help says nothing about {var}");
+        }
     }
 }
