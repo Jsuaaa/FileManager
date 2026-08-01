@@ -1,0 +1,189 @@
+# `fm` por dentro
+
+Este documento recoge, palabra por palabra, el detalle de funcionamiento que
+antes vivía en el `README.md`. El README pasó a ser el escaparate del proyecto
+—qué es, cómo se instala y qué teclas tiene, en inglés y para quien llega de
+fuera—, y todo lo que explica **por qué** cada función se comporta como se
+comporta se mudó aquí sin resumirse: es la única copia escrita de esas
+decisiones, y un resumen la habría perdido.
+
+Si lo que buscas es la arquitectura, el mapa de archivos, las trampas del
+entorno o la cobertura de tests, eso está en
+[`docs/context/README.md`](context/README.md). Aquí se explica el
+comportamiento visible; allí, cómo está construido.
+
+## La búsqueda y la regla del asterisco
+
+Un único atajo, `/`, y lo que escribas después decide el alcance:
+
+- **Sin `*`:** filtra la carpeta que se está mirando, al instante y en
+  memoria. Es un filtro difuso (fuzzy), no una coincidencia de subcadena:
+  `crg` encuentra `Cargo.toml`.
+- **Con `*` al principio:** recorre el subárbol **entero** a partir de la
+  carpeta actual, en segundo plano, y puntúa los resultados conforme van
+  llegando. El recorrido del disco ocurre **una sola vez** por sesión de
+  búsqueda — seguir escribiendo solo vuelve a puntuar en memoria lo que ya
+  se recogió, así que afinar la búsqueda no relanza nada. Por encima de
+  200 000 rutas el recorrido se corta y la cabecera de resultados lo avisa.
+
+En cualquiera de los dos modos, `↓`/`↑` mueven la selección y `Enter` la
+abre (en modo recursivo, entra en la carpeta que contiene el resultado
+elegido, con el cursor ya puesto encima). `Esc` cancela y devuelve la
+columna central exactamente a como estaba. Fuera del buscador, `n`/`N`
+repiten la última búsqueda local aceptada sin volver a abrir la barra.
+
+## La vista previa de imágenes
+
+Poner el cursor sobre un PNG, un JPEG, un GIF, un WebP, un BMP o un SVG lo
+enseña en la tercera columna, en el mismo sitio donde un archivo de texto
+enseña sus primeras líneas. En una terminal que hable el protocolo gráfico
+de Kitty —Ghostty lo habla— son píxeles de verdad; en las demás se dibuja
+con medios bloques unicode (`▀`, un color arriba y otro abajo dentro de cada
+celda), que es menos nítido pero no exige nada de la terminal. Cuál de los
+dos se usa se decide una sola vez, preguntándoselo a la terminal al
+arrancar, y `FM_IMAGE_PROTOCOL=halfblocks` fuerza el modo compatible para
+cuando lo que la terminal contesta no se corresponde con lo que después
+hace.
+
+Un SVG se rasteriza antes de dibujarse: un vector no tiene resolución
+propia, así que se le da una —512 píxeles de lado como mucho— y desde ahí se
+escala al panel. Eso mismo es lo que hace que un SVG que se declara de
+40000 unidades de ancho acabe ocupando lo que cualquier otro.
+
+Hay dos topes deliberados. Un archivo de más de 32 MB no se decodifica y
+sigue enseñando el panel de metadatos de siempre, porque leer doscientos
+megabytes para llenar un recuadro de unas 40×20 celdas no es un intercambio
+que nadie quiera hacer; y ninguna decodificación puede reservar más de
+256 MiB, que es lo que impide que un PNG de un kilobyte anunciando un lienzo
+de 40000×40000 se lleve por delante el hilo del bucle. Un archivo con
+extensión de imagen y otra cosa dentro no cuenta como fallo: cae al mismo
+panel de metadatos que cualquier binario.
+
+Un SVG puede pedir con `<image href="…">` que se cargue otro archivo, y el
+resolutor de usvg lo lee del disco sin preguntar a nadie. Aquí va
+desactivado. La vista previa se dispara al mover el cursor, sobre un archivo
+que nadie ha dicho que quiera abrir, y no puede convertirse en leer un
+segundo archivo que el usuario nunca señaló; un SVG hostil habría leído lo
+que hubiera querido. Las URL `data:` siguen funcionando, porque llevan sus
+propios bytes y no tocan nada. Hay un test que lo fija.
+
+## Crear archivos y carpetas
+
+`a` abre un diálogo vacío que pregunta el nombre, y el nombre es lo que
+decide qué se crea: `notas.md` crea el archivo, `docs/` —con la barra al
+final— crea la carpeta, y `docs/notas.md` crea las carpetas que falten por
+el camino y después el archivo. Nunca se sobrescribe nada: un nombre ya
+ocupado es una colisión, no un destino, y el diálogo lo dice sin tocar lo
+que había.
+
+Dentro del diálogo, `Tab` cicla las extensiones más frecuentes (`md`, `txt`,
+`rs`, `toml`, `json`, `yaml`, `sh`, `py`, `js`, `ts`, `html`, `css`) y deja
+el cursor justo antes del punto, que es donde se sigue escribiendo el
+nombre. Es elegir la extensión sin salir del diálogo, sin un segundo menú y
+sin acordarse de cómo se escribía.
+
+## Una terminal en la carpeta que estás mirando
+
+`t` abre una pestaña de terminal en la carpeta de la columna central. Con
+Ghostty se hace por AppleScript, que es lo único que consigue una pestaña
+**en la ventana que ya está abierta**: `open -a Ghostty <dir>` se limita a
+traer la aplicación al frente, y `ghostty +new-window` contesta que no está
+soportado en macOS. La ruta viaja como argumento del script y nunca dentro
+de su texto, así que una carpeta cuyo nombre lleve comillas y un
+`do shell script` incrustado es un dato, y un dato no se ejecuta.
+
+iTerm2 y Terminal.app se reconocen por el mismo camino, leyendo
+`TERM_PROGRAM`. Con Terminal.app sale una ventana y no una pestaña: sus
+pestañas solo se alcanzan mandando pulsaciones por System Events, que exige
+permiso de accesibilidad para algo que nadie ha pedido.
+
+Para cualquier otra terminal —y para mandar sobre esa detección— está
+`FM_TERMINAL`, que acepta el comando entero con `{}` en el sitio donde va la
+carpeta:
+
+```sh
+FM_TERMINAL='wezterm start --cwd {}' fm
+```
+
+No hay ninguna shell de por medio: el comando se parte por espacios y la
+carpeta ocupa un único argumento —también escrita pegada, como `--cwd={}`—,
+así que una ruta con espacios, comillas o `&` llega entera e inerte. Un
+comando sin `{}` recibe la carpeta al final. Y si no se reconoce la terminal,
+`fm` lo dice en un aviso que nombra `FM_TERMINAL` y sigue funcionando: no
+poder abrir una pestaña es una molestia, nunca un motivo para tumbar un gestor
+de archivos.
+
+## Los diálogos, y por qué son la razón de ser de la aplicación
+
+Las cinco operaciones que tocan el disco —crear, renombrar, pegar, Papelera
+y borrado para siempre— pasan antes por un diálogo, y `Esc` lo cierra sin
+ejecutar nada. Cuatro de esos diálogos dicen qué se va a hacer y con qué
+elementos; el de crear pide el nombre, que es la única información que
+falta. El borrado para siempre es el único que no se confirma con una tecla:
+hay que escribir el nombre exacto del elemento (o la palabra «delete» si son
+varios), y el diálogo lista cada nombre con su peso antes de pedirlo.
+
+## Limitaciones conocidas
+
+**Una operación larga no se puede cancelar, pero de la aplicación siempre se
+puede salir.** Mover un árbol grande entre volúmenes distintos, o un borrado
+permanente de una carpeta enorme, muestra una barra de progreso
+(`Modal::Progress`) que ninguna tecla interrumpe: a diferencia del cálculo de
+pesos o de la búsqueda recursiva —que sí tienen un punto de cancelación
+interno—, `fs::ops` no tiene ninguno. Cancelar de verdad queda fuera de esta
+pasada de pulido a propósito: interrumpir a medias un borrado o una copia
+entre discos puede dejar un árbol a medio escribir, que es un resultado peor
+que esperar a que termine, y hacerlo bien exige un canal de cancelación por
+lote, una semántica clara para lo que ya se alcanzó a hacer, y una tecla
+nueva en el modal de progreso — el tamaño de una tarea propia, no el de un
+retoque.
+
+Lo que sí funciona con la barra puesta es **salir**: `q` y `^c` cierran la
+aplicación en cualquier momento, y la propia barra de estado lo recuerda
+(«working… · q quit (leaves the job half-done)») porque una operación
+larga se parece demasiado a una aplicación colgada. Es la salida de
+emergencia para cuando el hilo se atasca contra un volumen de red o un árbol
+enorme; sin ella, la única forma de recuperar la terminal era matar el
+proceso desde otra.
+
+Ahora bien, **no es una cancelación ni una parada limpia**, y conviene saber
+qué queda detrás antes de pulsarla. Salir mata el proceso en el acto, con el
+hilo de la operación dentro: los elementos que ya se hubieran terminado están
+terminados, pero el que estuviera en curso se queda a medio hacer. En un
+movimiento entre volúmenes distintos —el único que copia byte a byte— eso
+significa que en el destino queda un archivo truncado o una carpeta a medio
+copiar, y encima sin el aviso que sí da un fallo normal: la limpieza que
+borra esa copia a medias vive en el hilo, y el hilo ya no está. El original
+no se toca —solo se borra cuando la copia ha terminado entera, así que no se
+pierde nada—, pero los restos del destino hay que borrarlos a mano.
+
+**Cuando el disco cambia bajo los pies.** Si la carpeta que se está mirando
+desaparece —la borran desde otra terminal, se desmonta el volumen—, `fm` sube
+sola al primer ancestro que siga existiendo y lo dice en la barra de estado,
+en vez de quedarse en una columna vacía sin explicación. Y una carpeta que
+existe pero no se deja leer (sin permiso de lectura) enseña un panel con el
+motivo en la columna central, que es lo que la distingue de una carpeta
+vacía de verdad.
+
+**Las imágenes se decodifican en el hilo del bucle.** Entre el debounce de
+80 ms —que impide decodificar nada mientras se mantiene `j` pulsado— y el
+tope de 32 MB por archivo, navegar no se resiente; pero el peor caso medido
+es de unos 187 ms sobre una foto de 24 megapíxeles, y durante esos 187 ms la
+aplicación no atiende el teclado. Llevar la decodificación a un hilo
+trabajador, con el mismo patrón de generación y cancelación que ya usa el
+cálculo de pesos, es una tarea propia y no un retoque: por eso está anotada
+y no hecha.
+
+**Los SVG se ven sin su texto.** `resvg` se compila aquí sin soporte de
+texto, y a propósito: activarlo obliga a cargar las fuentes del sistema, y
+ese coste lo pagaría cada arranque de `fm` a cambio de algo que solo aparece
+en algunos SVG. Un `<text>` se rasteriza a nada; en un panel de unas 40×20
+celdas tampoco se habría podido leer.
+
+**Sin auto-refresco.** Los cambios hechos desde fuera de la aplicación
+requieren `R`.
+
+**Sin copiar.** Crear ya está (`a`, que hace archivos y carpetas); copiar
+sigue fuera. Con la infraestructura de modales y de cortar/pegar ya hecha, es
+barato de añadir: `c` que llene el portapapeles sin marcar el origen para
+borrarlo, y el `p` de siempre.
