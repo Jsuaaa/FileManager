@@ -3,7 +3,7 @@
 // The only key-to-action translation in the application, with one map per
 // mode: the one for the normal view and the one for the modals. The search
 // bar's lives in `search`, next to the rest of the search. No key here
-// reaches the disk on its own: the four destructive ones open a dialog and
+// reaches the disk on its own: the five that touch it open a dialog and
 // stop there.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

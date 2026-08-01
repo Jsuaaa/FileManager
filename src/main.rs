@@ -119,6 +119,14 @@ OPTIONS:
     --icons     use Nerd Font icons instead of unicode glyphs
     -h, --help  show this help
 
+ENVIRONMENT:
+    FM_TERMINAL         command that \"t\" runs to open a terminal here, with
+                        {} standing for the folder. Overrides the terminal
+                        detected from TERM_PROGRAM.
+    FM_IMAGE_PROTOCOL   set to \"halfblocks\" to draw image previews with
+                        unicode blocks instead of the terminal's graphics
+                        protocol.
+
 Inside the app, \"?\" opens the full list of shortcuts."
 }
 

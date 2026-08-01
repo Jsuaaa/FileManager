@@ -169,9 +169,24 @@ fn image_preview(entry: &Entry, ctx: &PreviewCtx) -> Option<Preview> {
 
     let decoded = load_image(&entry.path, &extension)?;
     let dims = (decoded.width(), decoded.height());
-    // `Resize::Fit`: the whole image scaled down to what fits, proportions
-    // kept. Cropping would hide exactly the part that tells one screenshot
-    // from another.
+    // `Resize::Fit` only ever scales down: an image already smaller than the
+    // panel in pixels is drawn at its own size, and a 96x96 icon comes out as
+    // a stamp in the corner of an otherwise empty box. A preview is meant to
+    // be looked at, so anything smaller is blown up to the panel first —by
+    // whole pixels (`Nearest`), because smoothing a magnified icon turns it
+    // into a smudge— and `Fit` then does the scaling down of everything else.
+    let font = ctx.picker.font_size();
+    let panel = (
+        u32::from(ctx.cells.0) * u32::from(font.width),
+        u32::from(ctx.cells.1) * u32::from(font.height),
+    );
+    let decoded = if decoded.width() < panel.0 && decoded.height() < panel.1 {
+        decoded.resize(panel.0, panel.1, image::imageops::FilterType::Nearest)
+    } else {
+        decoded
+    };
+    // `Fit` and not `Crop`: cropping would hide exactly the part that tells
+    // one screenshot from another.
     let protocol =
         ctx.picker.new_protocol(decoded, Size::from(ctx.cells), Resize::Fit(None)).ok()?;
     Some(Preview::Image(Box::new(ImagePreview { protocol, dims })))

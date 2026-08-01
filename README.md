@@ -2,8 +2,8 @@
 
 `fm` es un gestor de archivos que se maneja entero desde el teclado, con
 tres columnas al estilo Miller (padre · carpeta actual · vista previa) como
-`ranger`, `nnn` o `lf`. Navegas, buscas, marcas, renombras, mueves y borras
-sin soltar el teclado y sin salir de la terminal.
+`ranger`, `nnn` o `lf`. Navegas, buscas, marcas, creas, renombras, mueves y
+borras sin soltar el teclado y sin salir de la terminal.
 
 ## Qué lo distingue
 
@@ -84,8 +84,14 @@ glifo: así se ve correcto en cualquier fuente, sin configuración previa. Con
 Markdown, imágenes, comprimidos) usan los glifos de Nerd Fonts, así que hace
 falta tener una instalada y seleccionada en la terminal.
 
+Dos variables de entorno gobiernan lo que depende de qué terminal estés
+usando: `FM_TERMINAL` dice cómo abrir una pestaña nueva y
+`FM_IMAGE_PROTOCOL` cómo dibujar una imagen. `fm --help` las resume, y más
+abajo se explica qué resuelve cada una.
+
 Dentro de la aplicación, `?` abre en cualquier momento la lista completa de
-atajos.
+atajos: seis secciones con nombre —moverse, archivos, buscar, marcar, vista
+y aplicación—, una acción por línea.
 
 ## La búsqueda y la regla del asterisco
 
@@ -107,12 +113,94 @@ elegido, con el cursor ya puesto encima). `Esc` cancela y devuelve la
 columna central exactamente a como estaba. Fuera del buscador, `n`/`N`
 repiten la última búsqueda local aceptada sin volver a abrir la barra.
 
+## La vista previa de imágenes
+
+Poner el cursor sobre un PNG, un JPEG, un GIF, un WebP, un BMP o un SVG lo
+enseña en la tercera columna, en el mismo sitio donde un archivo de texto
+enseña sus primeras líneas. En una terminal que hable el protocolo gráfico
+de Kitty —Ghostty lo habla— son píxeles de verdad; en las demás se dibuja
+con medios bloques unicode (`▀`, un color arriba y otro abajo dentro de cada
+celda), que es menos nítido pero no exige nada de la terminal. Cuál de los
+dos se usa se decide una sola vez, preguntándoselo a la terminal al
+arrancar, y `FM_IMAGE_PROTOCOL=halfblocks` fuerza el modo compatible para
+cuando lo que la terminal contesta no se corresponde con lo que después
+hace.
+
+Un SVG se rasteriza antes de dibujarse: un vector no tiene resolución
+propia, así que se le da una —512 píxeles de lado como mucho— y desde ahí se
+escala al panel. Eso mismo es lo que hace que un SVG que se declara de
+40000 unidades de ancho acabe ocupando lo que cualquier otro.
+
+Hay dos topes deliberados. Un archivo de más de 32 MB no se decodifica y
+sigue enseñando el panel de metadatos de siempre, porque leer doscientos
+megabytes para llenar un recuadro de unas 40×20 celdas no es un intercambio
+que nadie quiera hacer; y ninguna decodificación puede reservar más de
+256 MiB, que es lo que impide que un PNG de un kilobyte anunciando un lienzo
+de 40000×40000 se lleve por delante el hilo del bucle. Un archivo con
+extensión de imagen y otra cosa dentro no cuenta como fallo: cae al mismo
+panel de metadatos que cualquier binario.
+
+Un SVG puede pedir con `<image href="…">` que se cargue otro archivo, y el
+resolutor de usvg lo lee del disco sin preguntar a nadie. Aquí va
+desactivado. La vista previa se dispara al mover el cursor, sobre un archivo
+que nadie ha dicho que quiera abrir, y no puede convertirse en leer un
+segundo archivo que el usuario nunca señaló; un SVG hostil habría leído lo
+que hubiera querido. Las URL `data:` siguen funcionando, porque llevan sus
+propios bytes y no tocan nada. Hay un test que lo fija.
+
+## Crear archivos y carpetas
+
+`a` abre un diálogo vacío que pregunta el nombre, y el nombre es lo que
+decide qué se crea: `notas.md` crea el archivo, `docs/` —con la barra al
+final— crea la carpeta, y `docs/notas.md` crea las carpetas que falten por
+el camino y después el archivo. Nunca se sobrescribe nada: un nombre ya
+ocupado es una colisión, no un destino, y el diálogo lo dice sin tocar lo
+que había.
+
+Dentro del diálogo, `Tab` cicla las extensiones más frecuentes (`md`, `txt`,
+`rs`, `toml`, `json`, `yaml`, `sh`, `py`, `js`, `ts`, `html`, `css`) y deja
+el cursor justo antes del punto, que es donde se sigue escribiendo el
+nombre. Es elegir la extensión sin salir del diálogo, sin un segundo menú y
+sin acordarse de cómo se escribía.
+
+## Una terminal en la carpeta que estás mirando
+
+`t` abre una pestaña de terminal en la carpeta de la columna central. Con
+Ghostty se hace por AppleScript, que es lo único que consigue una pestaña
+**en la ventana que ya está abierta**: `open -a Ghostty <dir>` se limita a
+traer la aplicación al frente, y `ghostty +new-window` contesta que no está
+soportado en macOS. La ruta viaja como argumento del script y nunca dentro
+de su texto, así que una carpeta cuyo nombre lleve comillas y un
+`do shell script` incrustado es un dato, y un dato no se ejecuta.
+
+iTerm2 y Terminal.app se reconocen por el mismo camino, leyendo
+`TERM_PROGRAM`. Con Terminal.app sale una ventana y no una pestaña: sus
+pestañas solo se alcanzan mandando pulsaciones por System Events, que exige
+permiso de accesibilidad para algo que nadie ha pedido.
+
+Para cualquier otra terminal —y para mandar sobre esa detección— está
+`FM_TERMINAL`, que acepta el comando entero con `{}` en el sitio donde va la
+carpeta:
+
+```sh
+FM_TERMINAL='wezterm start --cwd {}' fm
+```
+
+No hay ninguna shell de por medio: el comando se parte por espacios y la
+carpeta ocupa un único argumento —también escrita pegada, como `--cwd={}`—,
+así que una ruta con espacios, comillas o `&` llega entera e inerte. Un
+comando sin `{}` recibe la carpeta al final. Y si no se reconoce la terminal,
+`fm` lo dice en un aviso que nombra `FM_TERMINAL` y sigue funcionando: no
+poder abrir una pestaña es una molestia, nunca un motivo para tumbar un gestor
+de archivos.
+
 ## Atajos de teclado
 
 Los mismos que enseña `?` dentro de la aplicación —que, como toda la
-interfaz, los lista en inglés— y agrupados igual (`^x` significa Ctrl+x).
+interfaz, los lista en inglés— y en las mismas seis secciones (`^x` significa
+Ctrl+x).
 
-**Navegar**
+**MOVE — moverse**
 
 | Tecla | Acción |
 |---|---|
@@ -123,24 +211,26 @@ interfaz, los lista en inglés— y agrupados igual (`^x` significa Ctrl+x).
 | `^d` `^u` | media página abajo / arriba |
 | `~` | ir al home |
 
-**Vista**
+**FILES — archivos**
 
 | Tecla | Acción |
 |---|---|
-| `.` | mostrar u ocultar los archivos ocultos |
-| `s` | cambiar el criterio de orden, que la barra de estado nombra `name` → `size` → `date` → `kind` |
-| `S` | invertir el orden actual |
-| `R` | recargar la carpeta actual desde el disco |
-| `?` | abrir la ayuda |
+| `a` | crear un archivo o una carpeta (`Tab` cicla las extensiones) |
+| `r` | renombrar |
+| `x` | cortar (marca el origen; no toca el disco todavía) |
+| `p` | pegar en la carpeta actual |
+| `d` | mover a la Papelera |
+| `D` | borrar **para siempre** |
 
-**Buscar**
+**FIND — buscar**
 
 | Tecla | Acción |
 |---|---|
-| `/` | buscar (`*` al principio = recursiva) |
+| `/` | filtrar la carpeta que se está mirando |
+| `/*` | buscar en todo el subárbol (el `*` va al principio de lo que escribes) |
 | `n` `N` | siguiente / anterior coincidencia de la última búsqueda local |
 
-**Marcar**
+**SELECT — marcar**
 
 | Tecla | Acción |
 |---|---|
@@ -148,27 +238,28 @@ interfaz, los lista en inglés— y agrupados igual (`^x` significa Ctrl+x).
 | `^a` | marcar todo lo visible |
 | `esc` | limpiar las marcas |
 
-**Operar**
+**VIEW — vista**
 
 | Tecla | Acción |
 |---|---|
-| `r` | renombrar |
-| `x` | cortar (marca el origen; no toca el disco todavía) |
-| `p` | pegar en la carpeta actual |
-| `d` | mover a la Papelera |
-| `D` | borrado **permanente** |
+| `.` | mostrar u ocultar los archivos ocultos |
+| `s` | cambiar el criterio de orden, que la barra de estado nombra `name` → `size` → `date` → `kind` |
+| `S` | invertir el orden actual |
+| `R` | recargar la carpeta actual desde el disco |
 
-**Salir**
+**APP — aplicación**
 
 | Tecla | Acción |
 |---|---|
-| `q` | salir, también con una operación en curso |
-| `^c` | salir desde cualquier modo |
+| `t` | abrir una pestaña de terminal en esta carpeta |
+| `?` | abrir esta ayuda |
+| `q` `^c` | salir; `q` responde también con una operación en curso |
 
-Las cuatro operaciones que tocan el disco —renombrar, pegar, Papelera y
-borrado permanente— siempre pasan antes por un diálogo de confirmación que
-dice qué se va a hacer y con qué elementos, y `Esc` lo cierra sin ejecutar
-nada. El borrado permanente es el único que no se confirma con una tecla:
+Las cinco operaciones que tocan el disco —crear, renombrar, pegar, Papelera
+y borrado para siempre— pasan antes por un diálogo, y `Esc` lo cierra sin
+ejecutar nada. Cuatro de esos diálogos dicen qué se va a hacer y con qué
+elementos; el de crear pide el nombre, que es la única información que
+falta. El borrado para siempre es el único que no se confirma con una tecla:
 hay que escribir el nombre exacto del elemento (o la palabra «delete» si son
 varios), y el diálogo lista cada nombre con su peso antes de pedirlo.
 
@@ -214,6 +305,21 @@ existe pero no se deja leer (sin permiso de lectura) enseña un panel con el
 motivo en la columna central, que es lo que la distingue de una carpeta
 vacía de verdad.
 
+**Las imágenes se decodifican en el hilo del bucle.** Entre el debounce de
+80 ms —que impide decodificar nada mientras se mantiene `j` pulsado— y el
+tope de 32 MB por archivo, navegar no se resiente; pero el peor caso medido
+es de unos 187 ms sobre una foto de 24 megapíxeles, y durante esos 187 ms la
+aplicación no atiende el teclado. Llevar la decodificación a un hilo
+trabajador, con el mismo patrón de generación y cancelación que ya usa el
+cálculo de pesos, es una tarea propia y no un retoque: por eso está anotada
+y no hecha.
+
+**Los SVG se ven sin su texto.** `resvg` se compila aquí sin soporte de
+texto, y a propósito: activarlo obliga a cargar las fuentes del sistema, y
+ese coste lo pagaría cada arranque de `fm` a cambio de algo que solo aparece
+en algunos SVG. Un `<text>` se rasteriza a nada; en un panel de unas 40×20
+celdas tampoco se habría podido leer.
+
 ## Desarrollo
 
 ```sh
@@ -225,7 +331,11 @@ El núcleo (`fs/`, `app/`) no depende de la terminal y se testea sin abrir
 ninguna; la interfaz se testea renderizando sobre el `TestBackend` de
 ratatui y comprobando el búfer resultante.
 
-La interfaz está **en inglés** y el código se comenta **en español**: los
-literales que acaban en pantalla van en inglés, y los comentarios y
-doc-comments —incluidos los mensajes de `assert!` de los tests, que son
-diagnóstico para quien programa— siguen en español.
+**Todo el código está en inglés y la conversación en español.** En inglés va
+todo lo que se escribe dentro de un archivo del repositorio: los
+identificadores, los comentarios y doc-comments, los nombres de las
+funciones de test, los mensajes de `assert!` y —como ya ocurría antes— los
+literales que acaban en pantalla. En español se quedan la conversación, los
+mensajes de commit y esta documentación, que se escribe para quien usa el
+proyecto y no para quien lo compila. La regla vive en `CLAUDE.md`, que es lo
+que se lee al empezar cada sesión.

@@ -9,19 +9,7 @@ use std::path::Path;
 
 use image::{DynamicImage, ImageReader, Limits, RgbaImage};
 
-use crate::config::PREVIEW_SVG_RASTER_SIDE;
-
-/// Ceiling on what a decoder may allocate for a single preview.
-///
-/// It is not in `config` with the other caps because it is not a knob anyone
-/// would turn: it is the guard that keeps a crafted 1 KB PNG announcing a
-/// 40000x40000 canvas from asking for gigabytes on the loop's thread, where
-/// the whole budget is one redraw. `PREVIEW_IMAGE_MAX_BYTES` cannot do this
-/// job: it bounds the file, and a compressed file says nothing about how big
-/// the bitmap it unpacks into is. The image crate's own default is 512 MiB,
-/// sized for batch tools; a 24-megapixel photograph —96 MB once it is RGBA—
-/// still fits well inside this one.
-const DECODE_ALLOC_LIMIT: u64 = 256 * 1024 * 1024;
+use crate::config::{PREVIEW_DECODE_ALLOC_LIMIT, PREVIEW_SVG_RASTER_SIDE};
 
 /// The image at `path`, decoded and ready to be scaled; `None` when it cannot
 /// be read or decoded.
@@ -37,7 +25,7 @@ pub fn load(path: &Path, extension: &str) -> Option<DynamicImage> {
 
     let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = Limits::default();
-    limits.max_alloc = Some(DECODE_ALLOC_LIMIT);
+    limits.max_alloc = Some(PREVIEW_DECODE_ALLOC_LIMIT);
     reader.limits(limits);
     reader.decode().ok()
 }

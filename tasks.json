@@ -51,10 +51,45 @@
     }
   },
   "waves": [
-    { "id": "A", "tasks": [1, 2, 3, 4, 5, 6], "parallel": true, "note": "Traducción del código a inglés. Archivos disjuntos; el glosario fija lo que cruza de módulo." },
-    { "id": "B", "tasks": [7], "parallel": false, "note": "Andamiaje de las funciones nuevas: dependencias, constantes, campos y firmas con todo!(). Lo hace el orquestador para que la ola C no comparta ni un archivo." },
-    { "id": "C", "tasks": [8, 9, 10], "parallel": true, "note": "Rellenar los cuerpos que dejó la ola B. Archivos disjuntos." },
-    { "id": "D", "tasks": [11], "parallel": false, "note": "End-to-end, documentación y cierre." }
+    {
+      "id": "A",
+      "tasks": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "parallel": true,
+      "note": "Traducción del código a inglés. Archivos disjuntos; el glosario fija lo que cruza de módulo."
+    },
+    {
+      "id": "B",
+      "tasks": [
+        7
+      ],
+      "parallel": false,
+      "note": "Andamiaje de las funciones nuevas: dependencias, constantes, campos y firmas con todo!(). Lo hace el orquestador para que la ola C no comparta ni un archivo."
+    },
+    {
+      "id": "C",
+      "tasks": [
+        8,
+        9,
+        10
+      ],
+      "parallel": true,
+      "note": "Rellenar los cuerpos que dejó la ola B. Archivos disjuntos."
+    },
+    {
+      "id": "D",
+      "tasks": [
+        11
+      ],
+      "parallel": false,
+      "note": "End-to-end, documentación y cierre."
+    }
   ],
   "tasks": [
     {
@@ -64,8 +99,15 @@
       "parallel": true,
       "depends_on": [],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/app/mod.rs", "src/app/state.rs", "src/app/text.rs", "src/app/editing.rs"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/app/mod.rs",
+          "src/app/state.rs",
+          "src/app/text.rs",
+          "src/app/editing.rs"
+        ]
+      },
       "produces": "El núcleo de `app/` en inglés: la struct App con sus comentarios de campo, los tipos de estado, los helpers de texto y la edición del buffer.",
       "detalle": [
         "Renombra según el glosario `identificadores_compartidos`: `motivo_de`→`reason_for`, `nombre_de`→`name_of`, `cursor_antes_de_la_extension`→`cursor_before_extension`, `insertar`→`insert`, `borrar_atras`→`delete_back`, `mover_izquierda`→`move_left`, `mover_derecha`→`move_right`. Otros archivos los importan y confían en esos nombres exactos.",
@@ -74,7 +116,9 @@
         "Las tres funciones de test del final de `mod.rs` (debounce de la vista previa) pasan a inglés: nombre, comentarios y mensajes de assert. El helper `tecla` → `key`.",
         "Ni un literal de texto en pantalla cambia."
       ],
-      "verify": ["cargo test"]
+      "verify": [
+        "cargo test"
+      ]
     },
     {
       "id": 2,
@@ -83,8 +127,15 @@
       "parallel": true,
       "depends_on": [],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/app/keys.rs", "src/app/navigation.rs", "src/app/operations.rs", "src/app/search.rs"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/app/keys.rs",
+          "src/app/navigation.rs",
+          "src/app/operations.rs",
+          "src/app/search.rs"
+        ]
+      },
       "produces": "Los cuatro archivos de comportamiento de `app/` en inglés.",
       "detalle": [
         "Usa los nombres del glosario para lo que importas de `text` y de `editing`: esos archivos los traduce otro agente a la vez y esos son los nombres acordados.",
@@ -94,7 +145,9 @@
         "Cuidado con los comentarios largos y densos: el de `ascend_if_gone`, el de `reload` sobre por qué se reordena contra la caché, el de `resort` sobre el filtro activo, el de `refresh_search` sobre la regla del recorrido único, el de `jump_match` sobre el orden visible. Todos tienen que sobrevivir enteros.",
         "Ni un literal de texto en pantalla cambia."
       ],
-      "verify": ["cargo test"]
+      "verify": [
+        "cargo test"
+      ]
     },
     {
       "id": 3,
@@ -103,8 +156,13 @@
       "parallel": true,
       "depends_on": [],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/ops.rs", "src/fs/mod.rs"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/fs/ops.rs",
+          "src/fs/mod.rs"
+        ]
+      },
       "produces": "El archivo más grande del proyecto (834 líneas, mitad tests inline) en inglés.",
       "detalle": [
         "Los `#[error(...)]` de `OpError` son texto de interfaz y YA están en inglés: no se tocan.",
@@ -112,7 +170,9 @@
         "Los tests inline pasan a inglés en nombre, comentarios y mensajes de assert. Varios documentan el defecto que fijan («Finding N: …»): esa explicación se traduce entera.",
         "Ni un literal de texto en pantalla cambia."
       ],
-      "verify": ["cargo test fs::ops"]
+      "verify": [
+        "cargo test fs::ops"
+      ]
     },
     {
       "id": 4,
@@ -121,8 +181,16 @@
       "parallel": true,
       "depends_on": [],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/fs/entry.rs", "src/fs/format.rs", "src/fs/listing.rs", "src/fs/search.rs", "src/fs/sizer.rs"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/fs/entry.rs",
+          "src/fs/format.rs",
+          "src/fs/listing.rs",
+          "src/fs/search.rs",
+          "src/fs/sizer.rs"
+        ]
+      },
       "produces": "El núcleo de sistema de archivos en inglés: entradas, formateo, listado, búsqueda difusa y servicio de pesos.",
       "detalle": [
         "`fs::search::puntuar` → `score` (o `rank_one`), `fs::sizer::guardar` → `store`. Ambas son privadas de su archivo, pero hay comentarios en OTROS archivos que las citan por su nombre; si cambias el nombre, la cita se queda coja. No hace falta que la arregles tú —lo hará la ola D—, pero anótalo en tu informe.",
@@ -131,7 +199,9 @@
         "`format.rs` y `listing.rs`: las etiquetas visibles («today», «yesterday», «name»/«size»/«date»/«kind») ya están en inglés y no se tocan.",
         "Los tests inline y sus helpers (`arbol`, `nombres`, `entradas`) pasan a inglés."
       ],
-      "verify": ["cargo test fs::"]
+      "verify": [
+        "cargo test fs::"
+      ]
     },
     {
       "id": 5,
@@ -140,8 +210,21 @@
       "parallel": true,
       "depends_on": [],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/mod.rs", "src/ui/theme.rs", "src/ui/panes.rs", "src/ui/preview.rs", "src/ui/statusbar.rs", "src/ui/modal.rs", "src/main.rs", "src/lib.rs", "src/config.rs", "src/event.rs"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/ui/mod.rs",
+          "src/ui/theme.rs",
+          "src/ui/panes.rs",
+          "src/ui/preview.rs",
+          "src/ui/statusbar.rs",
+          "src/ui/modal.rs",
+          "src/main.rs",
+          "src/lib.rs",
+          "src/config.rs",
+          "src/event.rs"
+        ]
+      },
       "produces": "Toda la capa de dibujado, el arranque y la configuración en inglés.",
       "detalle": [
         "Renombra los helpers privados: `marco`→`block_for` o `frame_block`, `fila`→`row`, `cabecera_busqueda`→`search_header`, `pintar`→`paint` o `draw_modal`, `pie`→`footer`, `filas_envueltas`→`wrapped_rows`, `entrada`→`query_line` (en `statusbar.rs`) y `entrada`→`entry` (en el `mod tests` de `theme.rs`).",
@@ -151,7 +234,10 @@
         "El test inline de `main.rs` y los de `preview.rs` y `theme.rs` pasan a inglés.",
         "Ni un literal de texto en pantalla cambia: `HELP`, los pies de los modales y las pistas de la barra de estado se quedan exactamente como están."
       ],
-      "verify": ["cargo test ui::", "cargo test --bin fm"]
+      "verify": [
+        "cargo test ui::",
+        "cargo test --bin fm"
+      ]
     },
     {
       "id": 6,
@@ -160,10 +246,18 @@
       "parallel": true,
       "depends_on": [],
       "commit": false,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "rename": ["tests/busqueda.rs → tests/search.rs", "tests/navegacion.rs → tests/navigation.rs", "tests/operaciones.rs → tests/operations.rs"],
-        "modify": ["tests/ui_modal.rs", "tests/ui_panes.rs", "tests/ui_statusbar.rs"]
+        "rename": [
+          "tests/busqueda.rs → tests/search.rs",
+          "tests/navegacion.rs → tests/navigation.rs",
+          "tests/operaciones.rs → tests/operations.rs"
+        ],
+        "modify": [
+          "tests/ui_modal.rs",
+          "tests/ui_panes.rs",
+          "tests/ui_statusbar.rs"
+        ]
       },
       "produces": "Las seis suites de integración en inglés, con los tres archivos en español renombrados.",
       "detalle": [
@@ -173,20 +267,43 @@
         "Lo que comprueba cada test NO cambia: mismos `contains`, mismos valores esperados, mismos literales de interfaz. Si te ves aflojando una comprobación para que pase, párate: el fallo está en otro sitio.",
         "Usa los nombres del glosario para lo que importes del crate; los tests solo tocan API pública (`App`, `AppEvent`, `Modal`, `SortKey`, `SizeState`), que ya está en inglés."
       ],
-      "verify": ["cargo test --test search", "cargo test --test navigation", "cargo test --test operations", "cargo test --test ui_modal", "cargo test --test ui_panes", "cargo test --test ui_statusbar"]
+      "verify": [
+        "cargo test --test search",
+        "cargo test --test navigation",
+        "cargo test --test operations",
+        "cargo test --test ui_modal",
+        "cargo test --test ui_panes",
+        "cargo test --test ui_statusbar"
+      ]
     },
     {
       "id": 7,
       "title": "Andamiaje de las funciones nuevas: dependencias, constantes, campos y firmas",
       "wave": "B",
       "parallel": false,
-      "depends_on": [1, 2, 3, 4, 5, 6],
+      "depends_on": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "owner": "orquestador",
       "files": {
-        "create": ["src/terminal.rs"],
-        "modify": ["Cargo.toml", "src/lib.rs", "src/config.rs", "src/app/mod.rs", "src/app/state.rs", "src/ui/preview.rs"]
+        "create": [
+          "src/terminal.rs"
+        ],
+        "modify": [
+          "Cargo.toml",
+          "src/lib.rs",
+          "src/config.rs",
+          "src/app/mod.rs",
+          "src/app/state.rs",
+          "src/ui/preview.rs"
+        ]
       },
       "produces": "El proyecto compilando y en verde con todo el andamiaje puesto: dependencias resueltas, constantes nuevas, campos nuevos de App, `PendingAction::Create`, `Preview::Image` y las firmas de `terminal.rs` con `todo!()`.",
       "detalle": [
@@ -198,17 +315,27 @@
         "src/terminal.rs: `Launcher`, `detect`, `command_for` y `open_here`, con cuerpos `todo!()` y los doc-comments ya escritos.",
         "Al terminar, `cargo test` y `cargo clippy --all-targets -- -D warnings` tienen que seguir en verde."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 8,
       "title": "Rediseñar el cuadro de atajos para que se entienda de un vistazo",
       "wave": "C",
       "parallel": true,
-      "depends_on": [7],
+      "depends_on": [
+        7
+      ],
       "commit": false,
-      "status": "pending",
-      "files": { "modify": ["src/ui/modal.rs", "tests/ui_modal.rs"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "src/ui/modal.rs",
+          "tests/ui_modal.rs"
+        ]
+      },
       "produces": "El modal de `?` rediseñado: una acción por línea, dos columnas de secciones, teclas resaltadas y ni una línea que se parta.",
       "detalle": [
         "Sustituye la constante `HELP` (un `&str` con columnas alineadas a mano) por una tabla de datos: secciones con nombre y filas `(tecla, acción)`. El renderizador calcula la alineación y arma los `Line` con estilo. Que la alineación la calcule el código y no los espacios de un literal es lo que impide que se vuelva a torcer.",
@@ -220,19 +347,32 @@
         "Actualiza `tests/ui_modal.rs`: las comprobaciones actuales citan el texto viejo («permanent deletion», «quit from any mode»…). Cámbialas al texto nuevo SIN aflojar lo que comprueban: la última línea tiene que seguir entrando en el cuadro en una terminal de 90×25, que es el defecto que esos tests fijan.",
         "NO toques `src/app/**` ni ningún otro archivo: son de las tareas 9 y 10."
       ],
-      "verify": ["cargo test --test ui_modal", "cargo test ui::"]
+      "verify": [
+        "cargo test --test ui_modal",
+        "cargo test ui::"
+      ]
     },
     {
       "id": 9,
       "title": "Crear archivos con «a» y abrir una pestaña de terminal con «t»",
       "wave": "C",
       "parallel": true,
-      "depends_on": [7],
+      "depends_on": [
+        7
+      ],
       "commit": false,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "create": ["tests/terminal.rs"],
-        "modify": ["src/terminal.rs", "src/fs/ops.rs", "src/app/keys.rs", "src/app/operations.rs", "tests/operations.rs"]
+        "create": [
+          "tests/terminal.rs"
+        ],
+        "modify": [
+          "src/terminal.rs",
+          "src/fs/ops.rs",
+          "src/app/keys.rs",
+          "src/app/operations.rs",
+          "tests/operations.rs"
+        ]
       },
       "produces": "Las dos acciones nuevas funcionando y probadas: `a` crea archivos y carpetas, `t` abre una pestaña de terminal en la carpeta que se está mirando.",
       "detalle": [
@@ -245,19 +385,31 @@
         "`tests/terminal.rs`: la detección y la construcción del comando son puras y se testean de verdad —incluido que una ruta con comillas no se cuela en el AppleScript—. El `spawn` no se testea.",
         "NO toques `src/ui/**` ni `src/app/mod.rs`: son de las tareas 8 y 10."
       ],
-      "verify": ["cargo test --test operations", "cargo test --test terminal", "cargo test fs::ops"]
+      "verify": [
+        "cargo test --test operations",
+        "cargo test --test terminal",
+        "cargo test fs::ops"
+      ]
     },
     {
       "id": 10,
       "title": "Vista previa de imágenes y SVG en la tercera columna",
       "wave": "C",
       "parallel": true,
-      "depends_on": [7],
+      "depends_on": [
+        7
+      ],
       "commit": false,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "create": ["src/ui/image.rs"],
-        "modify": ["src/ui/mod.rs", "src/ui/preview.rs", "src/main.rs"]
+        "create": [
+          "src/ui/image.rs"
+        ],
+        "modify": [
+          "src/ui/mod.rs",
+          "src/ui/preview.rs",
+          "src/main.rs"
+        ]
       },
       "produces": "Poner el cursor sobre un PNG, JPEG, GIF, WebP, BMP o SVG lo muestra en la tercera columna.",
       "detalle": [
@@ -268,17 +420,31 @@
         "Tests con `TestBackend` y el picker de medios bloques, que sí escribe en el búfer: verificado en un spike que la celda sale con símbolo `▀` y colores de fondo y frente. Cubre: un PNG se ve, un SVG se ve, un archivo enorme cae al panel de metadatos, y un archivo con extensión de imagen pero contenido roto no entra en pánico.",
         "NO toques `src/app/**` ni `src/ui/modal.rs`: son de las tareas 8 y 9."
       ],
-      "verify": ["cargo test ui::", "cargo test --test ui_panes"]
+      "verify": [
+        "cargo test ui::",
+        "cargo test --test ui_panes"
+      ]
     },
     {
       "id": 11,
       "title": "End-to-end, documentación y cierre",
       "wave": "D",
       "parallel": false,
-      "depends_on": [8, 9, 10],
+      "depends_on": [
+        8,
+        9,
+        10
+      ],
       "commit": true,
-      "status": "pending",
-      "files": { "modify": ["README.md", "docs/context/README.md", "CLAUDE.md", "tasks.json"] },
+      "status": "done",
+      "files": {
+        "modify": [
+          "README.md",
+          "docs/context/README.md",
+          "CLAUDE.md",
+          "tasks.json"
+        ]
+      },
       "produces": "Suite verde, clippy limpio, binario de release ejercitado de verdad y documentación al día.",
       "detalle": [
         "`cargo test`, `cargo clippy --all-targets -- -D warnings` y `cargo build --release`.",
@@ -288,7 +454,29 @@
         "README.md y docs/context/README.md se quedan en español, pero se actualizan: los atajos nuevos, la tabla de archivos y líneas, la regla de idioma invertida y las dos limitaciones aceptadas (decodificación en el hilo del bucle, SVG sin texto).",
         "Dejar `tasks.json` con todas las tareas en `done`."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
+      "verify": [
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo build --release"
+      ]
     }
-  ]
+  ],
+  "completed": "2026-08-01",
+  "result": {
+    "tests": "179 pasando, 2 ignorados (eran 136 y 1)",
+    "clippy": "limpio con --all-targets -- -D warnings",
+    "release": "compila",
+    "e2e": [
+      "Volcado real del búfer: listado, cuadro de atajos, vista previa de PNG y de SVG, diálogo de creación y el listado después de crear.",
+      "Binario de release pilotado dentro de una pestaña de Ghostty: `a` + nombre + dos `Tab` + `Enter` dejó `report.txt` en disco, con las extensiones ciclando md → txt.",
+      "`t` pulsada en la aplicación real abrió una pestaña nueva de Ghostty en la carpeta que fm tenía abierta.",
+      "`r` (renombrar) ejercitada sin querer al descubrir que el `input text` de Ghostty va envuelto en bracketed paste y la TUI lee sus escapes como atajos sueltos: renombró un directorio del scratchpad y con ello demostró que la operación llega al disco."
+    ],
+    "hallazgos": [
+      "El `Protocol` de ratatui-image no implementa `Debug` y `Preview` sí lo deriva: hizo falta un envoltorio con Debug manual.",
+      "`Resize::Fit` no amplía, así que una imagen menor que el panel se dibujaba a tamaño natural —un icono de 96x96 como un sello—. Se amplía antes con filtro Nearest.",
+      "El resolutor de `<image href>` de usvg lee del disco la ruta que diga el SVG: desactivado, con test.",
+      "`Picker::from_query_stdio()` tiene que ir antes de `ratatui::init()`: la consulta activa el modo crudo y lo desactiva al terminar, y después de `init` dejaría a ratatui creyendo que la terminal sigue en crudo."
+    ]
+  }
 }

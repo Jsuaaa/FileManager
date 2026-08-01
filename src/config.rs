@@ -152,6 +152,16 @@ pub const PREVIEW_IMAGE_EXTENSIONS: [&str; 7] =
 /// trade anyone would make. Past this, the metadata panel is shown instead.
 pub const PREVIEW_IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
+/// Ceiling on the memory a single decode may ask for. It is the sibling of
+/// `PREVIEW_IMAGE_MAX_BYTES` and neither replaces the other: that one bounds
+/// the file, and a compressed file says nothing about how big the bitmap it
+/// unpacks into is. This is the guard that keeps a crafted 1 KB PNG
+/// announcing a 40000x40000 canvas from asking for gigabytes on the loop's
+/// thread, where the whole budget is one redraw. The image crate's own
+/// default is 512 MiB, sized for batch tools; a 24-megapixel photograph
+/// —96 MB once it is RGBA— still fits well inside this one.
+pub const PREVIEW_DECODE_ALLOC_LIMIT: u64 = 256 * 1024 * 1024;
+
 /// Side in pixels of the square an SVG is rasterized into before it is scaled
 /// down to the panel. An SVG has no natural resolution: this is the one it is
 /// given, big enough that the halfblocks do not look soft and small enough

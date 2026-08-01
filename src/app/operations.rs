@@ -30,7 +30,7 @@ enum Job {
     Delete,
 }
 
-// The dialogs of the four operations, the gate that authorizes them and the
+// The dialogs of the five operations, the gate that authorizes them and the
 // thread that runs them.
 impl App {
     /// `r`: asks for the new name. The buffer starts out with the current one

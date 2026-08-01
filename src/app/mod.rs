@@ -2,8 +2,9 @@
 //!
 //! Three modes: normal (navigate, mark, sort), search and modal. The modal
 //! mode is the one that guards the operations that change the disk: none of
-//! the four —rename, move, Trash and permanent deletion— reaches `fs::ops`
-//! without the user having first accepted the dialog that describes it, and
+//! the five —create, rename, move, Trash and permanent deletion— reaches
+//! `fs::ops` without the user having first accepted the dialog that
+//! describes it, and
 //! `Esc` closes any of those dialogs without running anything.
 
 mod editing;
