@@ -38,6 +38,12 @@ use {
     objc2_foundation::{NSArray, NSString, NSURL},
 };
 
+/// The pasteboard type Finder has read since before there were items, a
+/// property list with one POSIX path per file. It is written by hand, and the
+/// comment in [`copy_files_to`] says why that is not redundant.
+#[cfg(target_os = "macos")]
+const LEGACY_FILENAMES_TYPE: &str = "NSFilenamesPboardType";
+
 /// Copies these paths to the system pasteboard, exactly as a ⌘C in Finder
 /// does, and answers how many made it. Paths that are no longer there are left
 /// out —the listing can be out of date, and pasting a file that does not exist
@@ -88,6 +94,39 @@ pub fn copy_files_to(pasteboard: &NSPasteboard, paths: &[PathBuf]) -> Result<usi
         urls.iter().map(|url| ProtocolObject::from_ref(&**url)).collect();
     if !pasteboard.writeObjects(&NSArray::from_slice(&writable)) {
         return Err("the system pasteboard refused the write".to_string());
+    }
+
+    // And the same list again, written by hand into the old
+    // `NSFilenamesPboardType`. It is not belt and braces: without it, copying
+    // three files and quitting leaves one on the clipboard.
+    //
+    // What `writeObjects` leaves behind is a promise. The system synthesizes
+    // this legacy type from the items —that is why it shows up on the
+    // pasteboard either way— but it does so lazily, pulling the bytes from the
+    // process that wrote them, and a process that has already exited cannot
+    // hand over anything. Measured, not deduced: with the writer dying right
+    // after the call, one file out of three survives; with the writer kept
+    // alive a second, all three do. `setPropertyList` copies the bytes to the
+    // pasteboard server there and then, and the whole list survives whatever
+    // happens to `fm` afterwards.
+    //
+    // `fm` does not exit after a copy —it goes back to its event loop— so the
+    // window is narrow. It is a `y` followed by a `q` before the paste, which
+    // is neither rare nor forgivable: the file was copied and it is not there.
+    let filenames = NSString::from_str(LEGACY_FILENAMES_TYPE);
+    let names: Vec<Retained<NSString>> =
+        present.iter().map(|p| NSString::from_str(&p.to_string_lossy())).collect();
+    let names: Vec<&NSString> = names.iter().map(|n| &**n).collect();
+    // SAFETY: both take objects of the types their signatures ask for and
+    // neither keeps a borrow: `addTypes_owner` with no owner —nobody is going
+    // to be asked for data later, which is the whole point— and
+    // `setPropertyList_forType` with an array of strings, which is what this
+    // type is defined to carry.
+    unsafe {
+        pasteboard.addTypes_owner(&NSArray::from_slice(&[&*filenames]), None);
+        if !pasteboard.setPropertyList_forType(&NSArray::from_slice(&names), &filenames) {
+            return Err("the system pasteboard refused the file list".to_string());
+        }
     }
     Ok(present.len())
 }

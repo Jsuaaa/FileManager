@@ -222,3 +222,63 @@ fn the_types_written_are_the_ones_other_applications_paste_from() {
         "without {FILENAMES_TYPE} nothing pastes into Finder: {types:?}"
     );
 }
+
+// --- Surviving the process that wrote it ------------------------------------
+
+/// The variable that turns the test below into the child: the paths to copy,
+/// one per line.
+const CHILD_PATHS: &str = "FM_TEST_COPY_AND_EXIT";
+
+/// Not a test when the runner reaches it: it does nothing and passes. It is the
+/// **child** of the test after this one, re-launched from the same binary with
+/// `CHILD_PATHS` set, and its job is to copy and exit immediately — which is
+/// the whole point of the exercise.
+#[test]
+fn copy_and_exit_at_once() {
+    let Ok(paths) = std::env::var(CHILD_PATHS) else { return };
+    let paths: Vec<PathBuf> = paths.lines().map(PathBuf::from).collect();
+    let copied = copy_files(&paths).expect("the child could not copy");
+    assert_eq!(copied, paths.len(), "the child did not copy everything it was given");
+}
+
+/// What `writeObjects` leaves behind is a promise, and the process that made it
+/// is the one that has to honour it: with three files copied and the writer
+/// gone, only one of them was still on the pasteboard. `fm` does not exit right
+/// after a copy, but a `y` followed by a `q` before pasting is neither rare nor
+/// forgivable — the file was copied and it is not there.
+///
+/// It is `#[ignore]`d, and the reason is the same one that keeps the rest of
+/// this file on pasteboards of its own: this one **writes to the clipboard of
+/// whoever runs the suite**, and there is no giving it back afterwards. It has
+/// to. A pasteboard with a name of its own —shared, so a child process can
+/// reach it— does not reproduce the defect at all: the promise is only lazy on
+/// the general one, and a test on any other pasteboard passes just as happily
+/// with the fix removed. Verified by mutation, which is what turned an earlier
+/// version of this very test into the thing this repository does not want:
+/// green, and looking at nothing.
+///
+/// To run it: `cargo test --test pasteboard -- --ignored`.
+#[test]
+#[ignore = "writes to the clipboard of whoever runs the suite; run it on purpose"]
+fn the_whole_list_outlives_the_process_that_copied_it() {
+    let (_dir, root) = temp_dir();
+    let files = [file_in(&root, "a.txt"), file_in(&root, "b.pdf"), file_in(&root, "c.png")];
+    let lines: Vec<String> = files.iter().map(|p| as_string(p)).collect();
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "copy_and_exit_at_once", "--nocapture"])
+        .env(CHILD_PATHS, lines.join("\n"))
+        .output()
+        .expect("the child process could not be launched");
+    assert!(
+        child.status.success(),
+        "the child failed: {}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+
+    assert_eq!(
+        paths_on(&NSPasteboard::generalPasteboard()),
+        lines,
+        "the writer is gone and the pasteboard lost files with it"
+    );
+}

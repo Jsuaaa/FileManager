@@ -324,7 +324,7 @@ pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
     let term_program = std::env::var("TERM_PROGRAM").ok();
     let launcher = detect(fm_terminal.as_deref(), term_program.as_deref()).ok_or_else(|| {
         format!(
-            "unknown terminal ({}): set FM_TERMINAL to the command that opens one, with {FOLDER_PLACEHOLDER} where the folder goes",
+            "unknown terminal ({}): set FM_TERMINAL to the command that opens one, with {FOLDER_PLACEHOLDER} for the folder and {COMMAND_PLACEHOLDER} for what runs in it",
             term_program.as_deref().unwrap_or("TERM_PROGRAM is not set"),
         )
     })?;
@@ -342,8 +342,8 @@ pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
     // actually goes wrong in practice: a program that does not exist, which is
     // an `FM_TERMINAL` with a typo in it. The price is that each launcher is
     // left as a zombie entry —nobody waits for it— until `fm` exits and its
-    // children are reaped: one entry per press of `t`, which costs nothing
-    // next to an interface that stops answering.
+    // children are reaped: one entry per press of `t` or `C`, which costs
+    // nothing next to an interface that stops answering.
     Command::new(&program)
         .args(&args)
         .stdin(Stdio::null())
