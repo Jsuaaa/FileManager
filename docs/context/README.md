@@ -3,10 +3,17 @@
 Documento de traspaso. Recoge en qué estado quedó el proyecto, qué decisiones
 se tomaron y por qué, y qué trampas conviene conocer antes de tocar el código.
 
-**Última actualización:** 2026-08-01 · **Estado:** terminado y fusionado en `main` (`7fc6475`);
-encima va la rama `feature/codigo-en-ingles-y-nuevas-funciones`, que pasa **todo** el código a
-inglés, rehace el cuadro de atajos y añade tres funciones: crear archivos y carpetas (`a`),
-abrir una pestaña de terminal en la carpeta actual (`t`) y previsualizar imágenes y SVG
+**Última actualización:** 2026-08-01 · **Estado:** terminado. La rama
+`feature/codigo-en-ingles-y-nuevas-funciones` —que pasó **todo** el código a inglés, rehízo el
+cuadro de atajos y añadió tres funciones: crear archivos y carpetas (`a`), abrir una pestaña de
+terminal en la carpeta actual (`t`) y previsualizar imágenes y SVG— ya está fusionada en `main`
+(PR #1, `07fed3c`).
+
+**Este documento es el traspaso interno.** El comportamiento visible y su porqué —los topes de
+la vista previa, la regla del asterisco, el AppleScript de la pestaña de terminal, qué queda en
+disco si sales durante una operación larga— vive en [`docs/internals.md`](../internals.md), que
+recogió ese material cuando el `README.md` pasó a ser el escaparate público del proyecto, en
+inglés.
 
 ---
 

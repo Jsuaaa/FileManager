@@ -16,8 +16,12 @@ En inglés va **todo** lo que se escribe en un archivo del repositorio:
 - los literales que acaban en pantalla (títulos de diálogo, toasts, pistas,
   la tabla de `?`, los `#[error(...)]` de `OpError`, `--help`).
 
-En español van la conversación, los mensajes de commit y la documentación de
-`README.md` y `docs/`, que se escriben para quien usa el proyecto.
+…y también el `README.md`, que es el escaparate público del proyecto en
+GitHub, y los **mensajes de commit**, que se leen desde GitHub y desde
+cualquier `git log`.
+
+En español van la conversación y la documentación de `docs/`, que es interna:
+se escribe para quien ya trabaja en el proyecto, no para quien llega de fuera.
 
 Que el prompt venga en español no cambia nada de lo anterior.
 
@@ -44,7 +48,10 @@ comportamiento y `ui/theme.rs` la paleta.
 
 El mapa completo de archivos, las decisiones de diseño no obvias y las trampas
 del entorno están en `docs/context/README.md`. Vale la pena leerlo antes de
-tocar `fs/sizer.rs`, `fs/ops.rs` o `app/operations.rs`.
+tocar `fs/sizer.rs`, `fs/ops.rs` o `app/operations.rs`. El porqué del
+comportamiento visible —los topes de la vista previa, el AppleScript de la
+pestaña de terminal, qué queda en disco al salir de una operación larga— está
+en `docs/internals.md`.
 
 ## Dos invariantes que no se rompen
 
