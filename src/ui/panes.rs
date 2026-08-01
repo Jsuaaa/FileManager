@@ -25,6 +25,11 @@ pub fn render_panes(frame: &mut Frame, area: Rect, app: &mut App) {
 
     render_parent(frame, left, app);
     render_current(frame, middle, app);
+    // What is left inside the preview box once its border and padding are
+    // taken out. It is written down here, on every draw, because rasterizing
+    // an image needs to know the box it has to fill and the computation
+    // happens later, on a tick, with no frame in sight.
+    app.preview_cells = (right.width.saturating_sub(4), right.height.saturating_sub(2));
     preview::render_preview(frame, right, app);
 }
 

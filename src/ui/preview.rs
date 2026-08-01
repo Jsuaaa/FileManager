@@ -9,6 +9,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::Protocol;
 
 use crate::app::App;
 use crate::config::PREVIEW_SNIFF;
@@ -17,12 +19,54 @@ use crate::fs::format;
 use crate::fs::listing::{ListOptions, read_dir};
 use crate::ui::theme;
 
+/// Everything a preview needs that does not come from the entry itself.
+///
+/// It travels as one struct and not as loose parameters because two of its
+/// fields exist only for images —the panel size in cells and the protocol
+/// picker— and threading them through every call site would make the text
+/// path pay for the image one.
+pub struct PreviewCtx<'a> {
+    pub opts: &'a ListOptions,
+    /// Text lines that fit; the height of the middle column.
+    pub max_lines: usize,
+    /// Usable size of the preview panel, in terminal cells, borders and
+    /// padding already discounted. `ui::panes` measures it on every draw:
+    /// rasterizing an image needs to know the box it has to fill, and that
+    /// is not known until there is a frame to draw on.
+    pub cells: (u16, u16),
+    /// How images get onto the screen: Kitty's graphics protocol where the
+    /// terminal supports it (Ghostty does), unicode halfblocks otherwise.
+    pub picker: &'a Picker,
+}
+
+/// An image already rasterized to the size of the panel, ready to be drawn.
+///
+/// It wraps `ratatui_image`'s `Protocol`, which does not implement `Debug`,
+/// so that [`Preview`] can keep deriving it: a failing assertion prints the
+/// preview, and losing that would make every image test mute.
+#[derive(Clone)]
+pub struct ImagePreview {
+    pub protocol: Protocol,
+    /// Size in pixels of the original image, for the panel's caption.
+    pub dims: (u32, u32),
+}
+
+impl std::fmt::Debug for ImagePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImagePreview").field("dims", &self.dims).finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub enum Preview {
     #[default]
     None,
     Dir(Vec<Entry>),
     Text(Vec<String>),
+    /// A raster or vector image, already decoded and scaled to the panel.
+    /// Boxed because the protocol carries the pixels: without it this one
+    /// variant would set the size of every `Preview` ever moved around.
+    Image(Box<ImagePreview>),
     // The metadata travels with the variant itself instead of being re-read
     // from `App::selected()` when drawing: that was the only thing that made
     // the preview of a binary work by sheer luck when whatever was focused and
@@ -37,15 +81,18 @@ pub enum Preview {
 /// Decides what to show for `entry` without risking dumping binary bytes into
 /// the terminal: only the first `PREVIEW_SNIFF` bytes are read as text, and
 /// only if they are valid UTF-8 and contain no null byte.
-pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
+pub fn compute(entry: &Entry, ctx: &PreviewCtx) -> Preview {
     if entry.is_dir() {
-        return match read_dir(&entry.path, opts) {
+        return match read_dir(&entry.path, ctx.opts) {
             Ok(v) => Preview::Dir(v),
             Err(_) => Preview::Denied,
         };
     }
     if entry.len == 0 {
         return Preview::Empty;
+    }
+    if let Some(image) = image_preview(entry, ctx) {
+        return image;
     }
 
     let Ok(mut f) = std::fs::File::open(&entry.path) else {
@@ -85,10 +132,22 @@ pub fn compute(entry: &Entry, opts: &ListOptions, max_lines: usize) -> Preview {
     let text = String::from_utf8_lossy(&buf);
     Preview::Text(
         text.lines()
-            .take(max_lines)
+            .take(ctx.max_lines)
             .map(|l| l.replace('\t', "    "))
             .collect(),
     )
+}
+
+/// The image, decoded and scaled to the panel, when `entry` is one and is
+/// worth decoding; `None` when it is not an image at all, when it weighs more
+/// than `PREVIEW_IMAGE_MAX_BYTES`, or when it cannot be decoded — a file named
+/// `.png` that holds anything else is a normal case, not a failure, and it
+/// falls back to the panel that any other binary gets.
+fn image_preview(entry: &Entry, ctx: &PreviewCtx) -> Option<Preview> {
+    let _ = (entry, ctx);
+    // Scaffolding: filled in by wave C, task 10. Returning `None` here keeps
+    // every other preview working exactly as before.
+    None
 }
 
 /// The metadata panel that replaces the contents when `entry` cannot (or must
@@ -105,9 +164,9 @@ fn binary_preview(entry: &Entry) -> Preview {
 /// has already been read. It is needed during a recursive search: what the
 /// results cursor highlights is a `PathBuf` from `results.ranked`, not an
 /// entry of the normal listing.
-pub fn compute_path(path: &Path, opts: &ListOptions, max_lines: usize) -> Preview {
+pub fn compute_path(path: &Path, ctx: &PreviewCtx) -> Preview {
     match Entry::from_path(path) {
-        Ok(entry) => compute(&entry, opts, max_lines),
+        Ok(entry) => compute(&entry, ctx),
         // It may have been deleted, or stopped being readable, between being
         // listed and its turn to be previewed.
         Err(_) => Preview::Denied,
@@ -152,6 +211,9 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(vec![Span::raw("Modified "), Span::raw(format::modified(*modified))]),
             Line::from(vec![Span::raw("Perms    "), Span::raw(format::mode(*mode))]),
         ],
+        // Unreachable until `image_preview` starts building this variant
+        // (wave C, task 10), which is also what fills this branch in.
+        Preview::Image(_) => todo!("wave C, task 10"),
         Preview::Text(lines) => lines
             .iter()
             .map(|l| Line::raw(format::truncate_right(l, available)))
@@ -186,6 +248,15 @@ pub fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
 
 #[cfg(test)]
 mod tests {
+    use ratatui_image::picker::Picker;
+
+    /// The context every test that is not about images needs: halfblocks —the
+    /// only protocol a `TestBackend` can show— and a panel big enough that
+    /// nothing gets clipped for being narrow.
+    fn test_ctx<'a>(opts: &'a ListOptions, max_lines: usize, picker: &'a Picker) -> PreviewCtx<'a> {
+        PreviewCtx { opts, max_lines, cells: (40, 20), picker }
+    }
+
     use std::fs;
     use tempfile::TempDir;
     use super::*;
@@ -198,7 +269,7 @@ mod tests {
         fs::create_dir(d.path().join("dir")).unwrap();
         fs::write(d.path().join("dir/inside.txt"), b"x").unwrap();
         let e = Entry::from_path(&d.path().join("dir")).unwrap();
-        match compute(&e, &ListOptions::default(), 50) {
+        match compute(&e, &test_ctx(&ListOptions::default(), 50, &Picker::halfblocks())) {
             Preview::Dir(v) => assert_eq!(v[0].name, "inside.txt"),
             other => panic!("expected Dir, got {other:?}"),
         }
@@ -210,7 +281,7 @@ mod tests {
         let content: String = (0..500).map(|i| format!("line {i}\n")).collect();
         fs::write(d.path().join("a.txt"), content).unwrap();
         let e = Entry::from_path(&d.path().join("a.txt")).unwrap();
-        match compute(&e, &ListOptions::default(), 10) {
+        match compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
             Preview::Text(v) => {
                 assert_eq!(v.len(), 10);
                 assert_eq!(v[0], "line 0");
@@ -225,7 +296,7 @@ mod tests {
         // A single null byte is enough to classify it as binary.
         fs::write(d.path().join("a.bin"), [0x00, 0xff, 0x42, 0x00]).unwrap();
         let e = Entry::from_path(&d.path().join("a.bin")).unwrap();
-        assert!(matches!(compute(&e, &ListOptions::default(), 10), Preview::Binary { .. }));
+        assert!(matches!(compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())), Preview::Binary { .. }));
     }
 
     #[test]
@@ -233,7 +304,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         fs::write(d.path().join("empty.txt"), b"").unwrap();
         let e = Entry::from_path(&d.path().join("empty.txt")).unwrap();
-        assert!(matches!(compute(&e, &ListOptions::default(), 10), Preview::Empty));
+        assert!(matches!(compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())), Preview::Empty));
     }
 
     // Added on top of the four from the brief: binary detection does not rest
@@ -247,7 +318,7 @@ mod tests {
         // and there is not a single 0x00 in the sample.
         fs::write(d.path().join("a.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 0xC3, 0x28]).unwrap();
         let e = Entry::from_path(&d.path().join("a.jpg")).unwrap();
-        match compute(&e, &ListOptions::default(), 10) {
+        match compute(&e, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
             Preview::Binary { kind, len, modified, mode: _ } => {
                 assert_eq!(kind, "JPG file");
                 // The metadata travels with the variant itself: there is no
@@ -267,7 +338,7 @@ mod tests {
         // is a `PathBuf` from `results.ranked`, not an `Entry` already read.
         let d = TempDir::new().unwrap();
         fs::write(d.path().join("a.txt"), b"content").unwrap();
-        match compute_path(&d.path().join("a.txt"), &ListOptions::default(), 10) {
+        match compute_path(&d.path().join("a.txt"), &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())) {
             Preview::Text(v) => assert_eq!(v, vec!["content".to_string()]),
             other => panic!("expected Text, got {other:?}"),
         }
@@ -278,7 +349,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         let ghost = d.path().join("does-not-exist.txt");
         assert!(matches!(
-            compute_path(&ghost, &ListOptions::default(), 10),
+            compute_path(&ghost, &test_ctx(&ListOptions::default(), 10, &Picker::halfblocks())),
             Preview::Denied
         ));
     }
@@ -307,7 +378,7 @@ mod tests {
         fs::write(d.path().join("accent.txt"), &content).unwrap();
 
         let e = Entry::from_path(&d.path().join("accent.txt")).unwrap();
-        match compute(&e, &ListOptions::default(), 500) {
+        match compute(&e, &test_ctx(&ListOptions::default(), 500, &Picker::halfblocks())) {
             Preview::Text(lines) => {
                 // The character split by the cut —of which only half was read—
                 // cannot be rebuilt from the available bytes: it is dropped,

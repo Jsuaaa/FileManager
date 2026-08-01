@@ -26,6 +26,10 @@ pub enum Severity {
 #[derive(Debug, Clone)]
 pub enum PendingAction {
     Rename(PathBuf),
+    /// Create an entry inside this folder; the name is what the dialog's
+    /// buffer holds. A trailing `/` is what asks for a folder instead of a
+    /// file, and any separators in between are folders to create on the way.
+    Create(PathBuf),
     Paste { items: Vec<PathBuf>, dest: PathBuf },
     Trash(Vec<PathBuf>),
     DeletePermanent(Vec<PathBuf>),

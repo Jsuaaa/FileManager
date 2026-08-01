@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use ratatui::widgets::ListState;
+use ratatui_image::picker::Picker;
 
 use crate::config::{
     PREVIEW_DEBOUNCE, RANK_DUTY, RANK_THROTTLE, SEARCH_PATH_LIMIT, SIZE_WORKERS, TOAST_FRAMES,
@@ -29,7 +30,7 @@ use crate::fs::entry::Entry;
 use crate::fs::listing::{ListOptions, SortKey};
 use crate::fs::search::RecursiveSearch;
 use crate::fs::sizer::SizeService;
-use crate::ui::preview::{self, Preview};
+use crate::ui::preview::{self, Preview, PreviewCtx};
 
 use text::name_of;
 
@@ -92,6 +93,20 @@ pub struct App {
     /// Without this, a folder with no permissions looked exactly like an empty
     /// folder.
     pub listing_error: Option<String>,
+    /// If `false`, `t` does not spawn a terminal. The tests turn it off for
+    /// the same reason as `open_files`: a suite must not open windows on the
+    /// desktop of whoever runs it.
+    pub spawn_terminal: bool,
+    /// How images reach the screen: Kitty's graphics protocol where the
+    /// terminal supports it, unicode halfblocks otherwise. It is born as
+    /// halfblocks —the only thing a `TestBackend` can show— and `main`
+    /// replaces it after asking the real terminal what it can do.
+    pub picker: Picker,
+    /// Usable size of the preview panel in terminal cells, borders and
+    /// padding already discounted. Like `viewport`, it is not configuration:
+    /// `ui::panes` measures it from the real layout on every draw, and
+    /// rasterizing an image needs to know the box it has to fill.
+    pub preview_cells: (u16, u16),
     /// Counter used to animate the spinner.
     pub frame: usize,
     op: Option<std::thread::JoinHandle<()>>,
@@ -132,6 +147,9 @@ impl App {
             open_files: true,
             search_limit: SEARCH_PATH_LIMIT,
             listing_error: None,
+            spawn_terminal: true,
+            picker: Picker::halfblocks(),
+            preview_cells: (40, 20),
             frame: 0,
             op: None,
             viewport: 20,
@@ -291,10 +309,22 @@ impl App {
                     // `focused_path` instead of `selected()`: during a
                     // recursive search what is highlighted is a result from
                     // `results.ranked`, not the row of the normal listing.
-                    self.preview = match self.focused_path() {
-                        Some(p) => preview::compute_path(&p, &self.opts, self.viewport),
-                        None => Preview::None,
+                    // The context is built and dropped inside the block: it
+                    // borrows `self` and the assignment right after needs it
+                    // mutably.
+                    let computed = {
+                        let ctx = PreviewCtx {
+                            opts: &self.opts,
+                            max_lines: self.viewport,
+                            cells: self.preview_cells,
+                            picker: &self.picker,
+                        };
+                        match self.focused_path() {
+                            Some(p) => preview::compute_path(&p, &ctx),
+                            None => Preview::None,
+                        }
                     };
+                    self.preview = computed;
                     self.preview_pending_since = None;
                 }
                 Flow::Continue

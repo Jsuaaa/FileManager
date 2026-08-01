@@ -165,6 +165,13 @@ impl App {
                     "moved",
                 );
             }
+            // Creating goes through the same door as the other four: `a`
+            // only opens the dialog, and this is the single place that can
+            // reach `fs::ops`.
+            (PendingAction::Create(dir), Some(name)) => self.create_now(&dir, &name),
+            // Unreachable: a `Create` is only built by `ask_create`, and
+            // always inside an `Input`, which does carry text.
+            (PendingAction::Create(_), None) => {}
             (PendingAction::Trash(items), _) => {
                 let n = items.len();
                 self.spawn_op(
@@ -271,6 +278,13 @@ impl App {
                 .map_or_else(|| "folder".to_string(), format::size),
             None => "?".to_string(),
         }
+    }
+
+    /// Creates the entry the "New file" dialog asked for, puts the cursor on
+    /// it and says so. Filled in by wave C, task 9.
+    fn create_now(&mut self, dir: &Path, name: &str) {
+        let _ = (dir, name);
+        todo!("wave C, task 9")
     }
 
     /// Waits for the in-flight file operation to finish, if there is one.

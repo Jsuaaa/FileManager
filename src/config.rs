@@ -48,10 +48,18 @@ pub const MODAL_WIDTH_PROGRESS: u16 = 50;
 /// followed by the system error, and wrapping them makes them unreadable.
 pub const MODAL_WIDTH_REPORT: u16 = 70;
 
-/// The shortcut table has its columns aligned by hand, so the width of the
-/// box has to stretch far enough for the longest row: otherwise the border
-/// splits it and the alignment stops meaning anything.
-pub const MODAL_WIDTH_HELP: u16 = 66;
+/// The shortcut table lays out its rows against these column widths, so the
+/// box has to be wide enough for the longest one: otherwise `Wrap` splits it
+/// and the two-column layout stops meaning anything.
+pub const MODAL_WIDTH_HELP: u16 = 72;
+
+/// Column widths of the shortcut table: the key, the action it performs, and
+/// the gap between the left and right halves. The renderer lays the rows out
+/// against these numbers instead of padding a string literal by hand, which
+/// is what used to let a row grow past the box unnoticed.
+pub const HELP_KEY_WIDTH: usize = 10;
+pub const HELP_ACTION_WIDTH: usize = 18;
+pub const HELP_COLUMN_GAP: usize = 2;
 
 /// Cells of the progress bar. The percentage is spread over them, so that
 /// each cell is worth 2.5 %.
@@ -119,3 +127,30 @@ pub const SIZE_WORKERS: usize = 4;
 /// Rows beyond the viewport whose size is requested ahead of time, so that
 /// scrolling by one row does not leave an uncomputed gap.
 pub const SIZE_MARGIN: usize = 10;
+
+// --- New files --------------------------------------------------------------
+
+/// The extensions `Tab` cycles through in the "New file" dialog. It is the
+/// whole point of that key: picking an extension without leaving the dialog,
+/// without having to remember how it is spelled and without a second menu.
+/// Ordered by how often a new file wants each one.
+pub const NEW_FILE_EXTENSIONS: [&str; 12] =
+    ["md", "txt", "rs", "toml", "json", "yaml", "sh", "py", "js", "ts", "html", "css"];
+
+// --- Image preview ----------------------------------------------------------
+
+/// Which extensions are previewed as an image instead of as metadata.
+pub const PREVIEW_IMAGE_EXTENSIONS: [&str; 7] =
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
+
+/// Ceiling on the size of an image that gets decoded. Decoding happens on the
+/// loop thread, so a 200 MB file would freeze navigation for as long as it
+/// takes to read it — to fill a panel of about 40x20 cells, which is not a
+/// trade anyone would make. Past this, the metadata panel is shown instead.
+pub const PREVIEW_IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Side in pixels of the square an SVG is rasterized into before it is scaled
+/// down to the panel. An SVG has no natural resolution: this is the one it is
+/// given, big enough that the halfblocks do not look soft and small enough
+/// that rasterizing stays cheap.
+pub const PREVIEW_SVG_RASTER_SIDE: u32 = 512;
