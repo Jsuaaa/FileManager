@@ -1,9 +1,9 @@
-// --- Operaciones de archivo -------------------------------------------------
+// --- File operations --------------------------------------------------------
 //
-// Este bloque es el único de la aplicación que puede llegar a `fs::ops`, y
-// solo tiene una puerta: [`App::confirm`], a la que únicamente se llega
-// desde `on_key_modal` con un `Enter` aceptado. Las teclas de la vista
-// normal (`r`, `x`, `p`, `d`, `D`) construyen el diálogo y paran ahí.
+// This block is the only one in the application that can reach `fs::ops`, and
+// it has a single gate: [`App::confirm`], which is only ever reached from
+// `on_key_modal` with an accepted `Enter`. The keys of the normal view (`r`,
+// `x`, `p`, `d`, `D`) build the dialog and stop there.
 
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -16,38 +16,39 @@ use crate::fs::ops;
 
 use super::App;
 use super::state::{Cut, Modal, Mode, PendingAction, Severity};
-// `text` entra también sin desglosar porque `items` se llama igual que varias
-// variables locales de este archivo, y una función y un valor comparten
-// espacio de nombres: `text::items(n)` es lo que evita la colisión.
-use super::text::{self, cursor_antes_de_la_extension, nombre_de};
+// `text` also comes in as a whole, not item by item, because `items` has the
+// same name as several local variables of this file, and a function and a
+// value share a namespace: `text::items(n)` is what avoids the collision.
+use super::text::{self, cursor_before_extension, name_of};
 
-/// El trabajo que un hilo aparte va a ejecutar sobre un lote de rutas. Es lo
-/// que queda de una `PendingAction` **ya confirmada**: construir uno solo es
-/// posible desde [`App::confirm`].
+/// The work that a separate thread is going to run over a batch of paths. It
+/// is what is left of an **already confirmed** `PendingAction`: building one
+/// is only possible from [`App::confirm`].
 enum Job {
     Move { dest: PathBuf },
     Trash,
     Delete,
 }
 
-// Los diálogos de las cuatro operaciones, la puerta que las autoriza y el
-// hilo que las ejecuta.
+// The dialogs of the four operations, the gate that authorizes them and the
+// thread that runs them.
 impl App {
-    /// `r`: pide el nombre nuevo. El buffer arranca con el actual y el cursor
-    /// justo antes de la extensión, que es donde se escribe casi siempre.
+    /// `r`: asks for the new name. The buffer starts out with the current one
+    /// and the cursor right before the extension, which is where one writes
+    /// almost always.
     pub(super) fn ask_rename(&mut self) {
         let Some(e) = self.selected() else { return };
-        let (path, nombre) = (e.path.clone(), e.name.clone());
+        let (path, name) = (e.path.clone(), e.name.clone());
         self.mode = Mode::Modal(Modal::Input {
-            title: format!("Rename \"{nombre}\""),
-            cursor: cursor_antes_de_la_extension(&nombre),
-            buffer: nombre,
+            title: format!("Rename \"{name}\""),
+            cursor: cursor_before_extension(&name),
+            buffer: name,
             action: PendingAction::Rename(path),
         });
     }
 
-    /// `x`: guarda los objetivos en el portapapeles. No toca el disco; lo que
-    /// mueve es `p`, y solo tras confirmarlo.
+    /// `x`: saves the targets in the clipboard. It does not touch the disk;
+    /// what moves is `p`, and only after it has been confirmed.
     pub(super) fn cut(&mut self) {
         let items = self.targets();
         if items.is_empty() {
@@ -57,24 +58,25 @@ impl App {
         let n = items.len();
         self.clipboard = Some(Cut { items, origin: self.cwd.clone() });
         self.marks.clear();
-        // «cut» es invariable, así que solo la cifra cambia con el número.
+        // "cut" is invariable, so only the figure changes with the count.
         self.toast(format!("{n} cut · p to paste here"), Severity::Info);
     }
 
-    /// `p`: confirmación del pegado, con origen, destino y cuántos son.
+    /// `p`: the paste confirmation, with source, destination and how many.
     pub(super) fn ask_paste(&mut self) {
         let Some(cut) = self.clipboard.clone() else {
             self.toast("Nothing has been cut", Severity::Warn);
             return;
         };
         if cut.origin == self.cwd {
-            // `ops::move_one` trataría esto como un éxito que no mueve nada, y
-            // el resumen diría «3 moved» sin haber movido ninguno.
+            // `ops::move_one` would treat this as a success that moves
+            // nothing, and the summary would say "3 moved" without a single
+            // one having been moved.
             self.toast("Source and destination are the same folder", Severity::Warn);
             return;
         }
-        // Las dos etiquetas van rellenas hasta la misma columna para que el
-        // origen y el destino queden alineados uno debajo del otro.
+        // Both labels are padded up to the same column so that the source and
+        // the destination line up one below the other.
         let body = vec![
             format!("From  {}", format::tilde(&cut.origin)),
             format!("To    {}", format::tilde(&self.cwd)),
@@ -89,7 +91,7 @@ impl App {
         });
     }
 
-    /// `d`: confirmación de la Papelera, enumerando qué se va y cuánto pesa.
+    /// `d`: the Trash confirmation, listing what is going and how big it is.
     pub(super) fn ask_trash(&mut self) {
         let items = self.targets();
         if items.is_empty() {
@@ -97,30 +99,30 @@ impl App {
         }
         self.mode = Mode::Modal(Modal::Confirm {
             title: "Move to Trash".to_string(),
-            body: self.describir(&items),
+            body: self.describe(&items),
             action: PendingAction::Trash(items),
             severity: Severity::Warn,
         });
     }
 
-    /// `D`: borrado permanente. Es la única operación que no acepta una tecla
-    /// como consentimiento: hay que escribir el nombre exacto del elemento, o
-    /// la palabra «delete» cuando son varios. Es también la más destructiva
-    /// de las cuatro, así que el cuerpo nombra cada elemento con su peso
-    /// exactamente igual que `ask_trash`: un recuento sin nombres no es pedir
-    /// consentimiento de verdad.
+    /// `D`: permanent deletion. It is the only operation that does not take a
+    /// key as consent: the exact name of the item has to be typed, or the word
+    /// "delete" when there are several. It is also the most destructive of the
+    /// four, so the body names every item with its size exactly like
+    /// `ask_trash` does: a count without names is not really asking for
+    /// consent.
     pub(super) fn ask_delete_permanent(&mut self) {
         let items = self.targets();
-        let Some(primero) = items.first() else { return };
+        let Some(first) = items.first() else { return };
         let (title, expected) = if items.len() == 1 {
-            ("PERMANENT deletion".to_string(), nombre_de(primero))
+            ("PERMANENT deletion".to_string(), name_of(first))
         } else {
             (
                 format!("PERMANENT deletion of {}", text::items(items.len())),
                 "delete".to_string(),
             )
         };
-        let body = self.describir(&items);
+        let body = self.describe(&items);
         self.mode = Mode::Modal(Modal::TypeToConfirm {
             title,
             body,
@@ -130,29 +132,30 @@ impl App {
         });
     }
 
-    /// La única puerta hacia `fs::ops`. Se llega aquí exclusivamente desde
-    /// `on_key_modal`, con un `Enter` ya aceptado sobre el diálogo que
-    /// describe la acción.
+    /// The only gate towards `fs::ops`. It is reached exclusively from
+    /// `on_key_modal`, with an `Enter` already accepted on the dialog that
+    /// describes the action.
     pub(super) fn confirm(&mut self) {
         let Mode::Modal(modal) = &self.mode else { return };
-        let (action, escrito) = match modal {
+        let (action, typed) = match modal {
             Modal::Confirm { action, .. } => (action.clone(), None),
             Modal::Input { action, buffer, .. } => (action.clone(), Some(buffer.clone())),
             Modal::TypeToConfirm { action, .. } => (action.clone(), None),
-            // Progress, Report y Help no llevan acción pendiente.
+            // Progress, Report and Help carry no pending action.
             _ => return,
         };
         self.mode = Mode::Normal;
 
-        match (action, escrito) {
-            // Renombrar es instantáneo: ni hilo ni barra de progreso.
-            (PendingAction::Rename(path), Some(nuevo)) => self.rename_now(&path, &nuevo),
-            // Inalcanzable: un `Rename` solo lo construye `ask_rename`, y
-            // siempre dentro de un `Input`, que sí trae texto.
+        match (action, typed) {
+            // Renaming is instantaneous: no thread and no progress bar.
+            (PendingAction::Rename(path), Some(new_name)) => self.rename_now(&path, &new_name),
+            // Unreachable: a `Rename` is only built by `ask_rename`, and
+            // always inside an `Input`, which does carry text.
             (PendingAction::Rename(_), None) => {}
             (PendingAction::Paste { items, dest }, _) => {
-                // Lo cortado se consume al pegarlo: dejarlo puesto invitaría a
-                // pegar otra vez unas rutas que ya no existen.
+                // What was cut is consumed when pasting it: leaving it in
+                // place would invite pasting some paths that no longer exist
+                // all over again.
                 self.clipboard = None;
                 let n = items.len();
                 self.spawn_op(
@@ -183,44 +186,44 @@ impl App {
         }
     }
 
-    fn rename_now(&mut self, path: &Path, nuevo: &str) {
-        match ops::rename(path, nuevo) {
-            Ok(destino) => {
+    fn rename_now(&mut self, path: &Path, new_name: &str) {
+        match ops::rename(path, new_name) {
+            Ok(dest) => {
                 self.sizes.invalidate(path);
                 self.sizes.invalidate(&self.cwd);
                 self.marks.remove(path);
                 self.reload();
-                if self.select_path(&destino) {
+                if self.select_path(&dest) {
                     self.update_preview();
                     self.request_visible_sizes();
                 }
-                self.toast(format!("Renamed to \"{}\"", nombre_de(&destino)), Severity::Info);
+                self.toast(format!("Renamed to \"{}\"", name_of(&dest)), Severity::Info);
             }
             Err(err) => self.toast(format!("Could not rename: {err}"), Severity::Danger),
         }
     }
 
-    /// Lanza el trabajo en un hilo aparte y deja la barra de progreso puesta.
-    /// El hilo reporta por el canal (`OpProgress` / `OpDone`) y es `on_event`
-    /// quien recoge el resultado, así que la interfaz sigue respondiendo
-    /// mientras se copia un árbol grande.
-    fn spawn_op(&mut self, job: Job, items: Vec<PathBuf>, en_curso: String, participio: &str) {
+    /// Launches the job on a separate thread and leaves the progress bar up.
+    /// The thread reports through the channel (`OpProgress` / `OpDone`) and it
+    /// is `on_event` that collects the result, so the interface keeps
+    /// responding while a big tree is being copied.
+    fn spawn_op(&mut self, job: Job, items: Vec<PathBuf>, running: String, participle: &str) {
         let tx = self.tx.clone();
-        let label = participio.to_string();
-        self.mode = Mode::Modal(Modal::Progress { label: en_curso, done: 0, total: 0 });
+        let label = participle.to_string();
+        self.mode = Mode::Modal(Modal::Progress { label: running, done: 0, total: 0 });
         self.op = Some(thread::spawn(move || {
             let outcomes = match job {
                 Job::Move { dest } => {
-                    // `copy_tree` reporta una vez por archivo copiado: sin
-                    // este freno, mover un árbol de miles llenaría el canal de
-                    // avisos que nadie llega a dibujar. El del 100 % pasa
-                    // siempre, salvo cuando no había bytes que contar y todos
-                    // los avisos serían «0 de 0».
-                    let mut ultimo: Option<Instant> = None;
+                    // `copy_tree` reports once per copied file: without this
+                    // throttle, moving a tree of thousands would flood the
+                    // channel with updates nobody gets to draw. The 100 % one
+                    // always goes through, except when there were no bytes to
+                    // count and every update would be "0 of 0".
+                    let mut last: Option<Instant> = None;
                     let mut sink = |done: u64, total: u64| {
-                        let vencido = ultimo.is_none_or(|t| t.elapsed() >= PROGRESS_THROTTLE);
-                        if vencido || (total > 0 && done >= total) {
-                            ultimo = Some(Instant::now());
+                        let due = last.is_none_or(|t| t.elapsed() >= PROGRESS_THROTTLE);
+                        if due || (total > 0 && done >= total) {
+                            last = Some(Instant::now());
                             let _ = tx.send(AppEvent::OpProgress { done, total });
                         }
                     };
@@ -233,33 +236,32 @@ impl App {
         }));
     }
 
-    /// Una línea por elemento —nombre y peso— para el cuerpo de un diálogo:
-    /// es lo que el usuario lee mientras decide si destruye algo. La lista se
-    /// corta a `DIALOG_LIST_MAX` para que el diálogo siga cabiendo en la
-    /// pantalla.
-    fn describir(&self, paths: &[PathBuf]) -> Vec<String> {
-        let mut lineas: Vec<String> = paths
+    /// One line per item —name and size— for the body of a dialog: it is what
+    /// the user reads while deciding whether to destroy something. The list is
+    /// cut at `DIALOG_LIST_MAX` so that the dialog still fits on the screen.
+    fn describe(&self, paths: &[PathBuf]) -> Vec<String> {
+        let mut lines: Vec<String> = paths
             .iter()
             .take(DIALOG_LIST_MAX)
             .map(|p| {
-                let barra = if self.es_dir(p) { "/" } else { "" };
-                format!("{}{barra}  ({})", nombre_de(p), self.peso_de(p))
+                let slash = if self.is_dir(p) { "/" } else { "" };
+                format!("{}{slash}  ({})", name_of(p), self.size_of(p))
             })
             .collect();
         if paths.len() > DIALOG_LIST_MAX {
-            lineas.push(format!("… and {} more", paths.len() - DIALOG_LIST_MAX));
+            lines.push(format!("… and {} more", paths.len() - DIALOG_LIST_MAX));
         }
-        lineas
+        lines
     }
 
-    fn es_dir(&self, path: &Path) -> bool {
+    fn is_dir(&self, path: &Path) -> bool {
         self.entries.iter().any(|e| e.path == path && e.is_dir())
     }
 
-    /// El peso que se enseña junto al nombre en un diálogo. El de una carpeta
-    /// puede no estar calculado todavía; más vale decir «folder» que enseñar
-    /// el punto con el que la lista dibuja un peso pendiente.
-    fn peso_de(&self, path: &Path) -> String {
+    /// The size shown next to the name in a dialog. A folder's may not be
+    /// computed yet; better to say "folder" than to show the dot with which
+    /// the list draws a pending size.
+    fn size_of(&self, path: &Path) -> String {
         match self.entries.iter().find(|e| e.path == path) {
             Some(e) if !e.is_dir() => format::size(e.len),
             Some(_) => self
@@ -271,7 +273,7 @@ impl App {
         }
     }
 
-    /// Espera a que termine la operación de archivo en vuelo, si la hay.
+    /// Waits for the in-flight file operation to finish, if there is one.
     pub fn join_op(&mut self) {
         if let Some(h) = self.op.take() {
             let _ = h.join();

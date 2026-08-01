@@ -1,13 +1,13 @@
-//! Modales: confirmación, entrada de texto, borrado permanente, progreso,
-//! informe y ayuda.
+//! Modals: confirmation, text input, permanent deletion, progress, report and
+//! help.
 //!
-//! Ninguna operación que toque el disco (renombrar, mover, Papelera, borrado
-//! permanente) ocurre sin pasar antes por uno de estos diálogos: son la
-//! última oportunidad del usuario para frenar algo irreversible. El color
-//! del borde es la señal de gravedad: cian para pedir texto, amarillo para
-//! una confirmación normal, rojo para el borrado permanente. Este último no
-//! se confirma con una tecla: hay que escribir el nombre exacto del elemento,
-//! y el texto solo se pone verde cuando coincide.
+//! No operation that touches the disk (rename, move, Trash, permanent
+//! deletion) happens without first going through one of these dialogs: they
+//! are the user's last chance to stop something irreversible. The border color
+//! is the severity signal: cyan to ask for text, yellow for a normal
+//! confirmation, red for permanent deletion. This last one is not confirmed
+//! with a single key: the exact name of the item has to be typed, and the text
+//! only turns green when it matches.
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
@@ -21,105 +21,106 @@ use crate::config::{
 };
 use crate::ui::theme;
 
-/// Centra un rectángulo de `w`×`h` dentro de `area`, repartiendo el margen
-/// sobrante en partes iguales a cada lado.
+/// Centers a `w`×`h` rectangle inside `area`, splitting the leftover margin
+/// evenly on each side.
 pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
-    let [_, medio, _] =
+    let [_, middle, _] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(h), Constraint::Fill(1)])
             .areas(area);
-    let [_, dentro, _] =
+    let [_, inner, _] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(w), Constraint::Fill(1)])
-            .areas(medio);
-    dentro
+            .areas(middle);
+    inner
 }
 
-/// Cuántas filas ocupará `linea` una vez envuelta a `interior` columnas de
-/// ancho. Aproxima el mismo reparto que hará `Wrap` (que corta por palabra,
-/// no por columna): al dividir por una columna menos de la real nos queda un
-/// margen de seguridad para no quedarnos cortos cuando un salto de palabra
-/// deja hueco sin usar al final de una fila.
-fn filas_envueltas(linea: &Line, interior: u16) -> u16 {
-    let divisor = interior.saturating_sub(1).max(1);
-    (linea.width() as u16).div_ceil(divisor).max(1)
+/// How many rows `line` will take up once wrapped to `inner` columns of width.
+/// It approximates the same split that `Wrap` will make (which breaks by word,
+/// not by column): dividing by one column less than the real one leaves us a
+/// safety margin so we do not fall short when a word break leaves unused space
+/// at the end of a row.
+fn wrapped_rows(line: &Line, inner: u16) -> u16 {
+    let divisor = inner.saturating_sub(1).max(1);
+    (line.width() as u16).div_ceil(divisor).max(1)
 }
 
-/// Dibuja el marco común a todos los modales: recorta el tamaño al hueco
-/// disponible (para no entrar en pánico en una terminal diminuta) contando
-/// las filas que ocupará el texto ya envuelto —una línea larga (una ruta, el
-/// texto de ayuda) puede necesitar más de una fila y el borde no debe
-/// recortarla sin avisar—, limpia lo que hubiera debajo y pinta el bloque
-/// con borde coloreado según `sev`.
-fn pintar(frame: &mut Frame, area: Rect, titulo: &str, sev: Severity, cuerpo: Vec<Line>, w: u16) {
-    let ancho = w.min(area.width.saturating_sub(4));
-    let interior = ancho.saturating_sub(4); // 2 de borde + 2 del padding horizontal
-    let filas: u16 = cuerpo.iter().map(|l| filas_envueltas(l, interior)).sum();
-    let alto = (filas + 4).min(area.height.saturating_sub(2));
-    let zona = centered(area, ancho, alto);
+/// Draws the frame common to every modal: it clips the size to the available
+/// room (so as not to panic on a tiny terminal) counting the rows the text
+/// will take up once wrapped —a long line (a path, the help text) may need
+/// more than one row and the border must not clip it without warning—, wipes
+/// whatever was underneath and paints the block with its border colored
+/// according to `sev`.
+fn draw_modal(frame: &mut Frame, area: Rect, title: &str, sev: Severity, body: Vec<Line>, w: u16) {
+    let width = w.min(area.width.saturating_sub(4));
+    let inner = width.saturating_sub(4); // 2 of border + 2 of horizontal padding
+    let rows: u16 = body.iter().map(|l| wrapped_rows(l, inner)).sum();
+    let height = (rows + 4).min(area.height.saturating_sub(2));
+    let rect = centered(area, width, height);
 
-    // Clear borra lo que hubiera debajo; sin él el modal se ve translúcido y
-    // se transparentan las tres columnas.
-    frame.render_widget(Clear, zona);
-    let bloque = Block::bordered()
+    // Clear wipes whatever was underneath; without it the modal looks
+    // translucent and the three columns show through.
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::severity_style(sev))
         .padding(Padding::horizontal(1))
-        .title(Line::styled(format!(" {titulo} "), theme::severity_style(sev)));
+        .title(Line::styled(format!(" {title} "), theme::severity_style(sev)));
 
     frame.render_widget(
-        Paragraph::new(cuerpo).block(bloque).wrap(Wrap { trim: false }),
-        zona,
+        Paragraph::new(body).block(block).wrap(Wrap { trim: false }),
+        rect,
     );
 }
 
-fn pie(texto: &str) -> Line<'static> {
-    Line::styled(texto.to_string(), Style::new().fg(Color::DarkGray))
+fn footer(text: &str) -> Line<'static> {
+    Line::styled(text.to_string(), Style::new().fg(Color::DarkGray))
 }
 
-/// Dibuja el modal activo, sea cual sea su variante. Se llama después de
-/// pintar las tres columnas y la barra de estado, así que siempre queda
-/// encima de todo.
+/// Draws the active modal, whatever its variant. It is called after painting
+/// the three columns and the status bar, so it always ends up on top of
+/// everything.
 pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
     match modal {
         Modal::Confirm { title, body, severity, .. } => {
-            let mut cuerpo: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
-            cuerpo.push(Line::raw(""));
-            cuerpo.push(pie("enter confirm · esc cancel"));
-            pintar(frame, area, title, *severity, cuerpo, MODAL_WIDTH_CONFIRM);
+            let mut lines: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
+            lines.push(Line::raw(""));
+            lines.push(footer("enter confirm · esc cancel"));
+            draw_modal(frame, area, title, *severity, lines, MODAL_WIDTH_CONFIRM);
         }
         Modal::Input { title, buffer, cursor, .. } => {
-            let (izq, der) = buffer.split_at((*cursor).min(buffer.len()));
-            let cuerpo = vec![
+            let (left, right) = buffer.split_at((*cursor).min(buffer.len()));
+            let lines = vec![
                 Line::from(vec![
-                    Span::raw(izq.to_string()),
+                    Span::raw(left.to_string()),
                     Span::styled("█", Style::new().fg(theme::ACCENT)),
-                    Span::raw(der.to_string()),
+                    Span::raw(right.to_string()),
                 ]),
                 Line::raw(""),
-                pie("enter confirm · esc cancel"),
+                footer("enter confirm · esc cancel"),
             ];
-            pintar(frame, area, title, Severity::Info, cuerpo, MODAL_WIDTH_CONFIRM);
+            draw_modal(frame, area, title, Severity::Info, lines, MODAL_WIDTH_CONFIRM);
         }
         Modal::TypeToConfirm { title, body, expected, buffer, .. } => {
-            let coincide = buffer == expected;
-            // El cuerpo —nombres y pesos de lo que se va a destruir— va antes
-            // que nada más: es lo primero que hay que leer, no una nota al
-            // pie. Sin esto, la acción más destructiva de la aplicación
-            // pedía consentimiento sin decir jamás qué iba a borrar.
-            let mut cuerpo: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
+            let is_match = buffer == expected;
+            // The body —names and sizes of what is about to be destroyed—
+            // comes before anything else: it is the first thing that has to be
+            // read, not a footnote. Without this, the most destructive action
+            // of the application asked for consent without ever saying what it
+            // was going to delete.
+            let mut lines: Vec<Line> = body.iter().map(|l| Line::raw(l.clone())).collect();
             if !body.is_empty() {
-                cuerpo.push(Line::raw(""));
+                lines.push(Line::raw(""));
             }
-            cuerpo.push(Line::from(vec![
+            lines.push(Line::from(vec![
                 Span::raw("Type "),
                 Span::styled(format!("\"{expected}\""), theme::severity_style(Severity::Danger)),
                 Span::raw(" to confirm:"),
             ]));
-            cuerpo.push(Line::raw(""));
-            cuerpo.push(Line::from(vec![
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
                 Span::raw("> "),
                 Span::styled(
                     buffer.clone(),
-                    if coincide {
+                    if is_match {
                         Style::new().fg(Color::Green)
                     } else {
                         Style::new().fg(Color::Reset)
@@ -127,60 +128,61 @@ pub fn render_modal(frame: &mut Frame, area: Rect, modal: &Modal) {
                 ),
                 Span::styled("█", Style::new().fg(theme::ACCENT)),
             ]));
-            cuerpo.push(Line::raw(""));
-            cuerpo.push(pie("enter confirm · esc cancel"));
-            pintar(frame, area, title, Severity::Danger, cuerpo, MODAL_WIDTH_CONFIRM);
+            lines.push(Line::raw(""));
+            lines.push(footer("enter confirm · esc cancel"));
+            draw_modal(frame, area, title, Severity::Danger, lines, MODAL_WIDTH_CONFIRM);
         }
         Modal::Progress { label, done, total } => {
-            // `total` se mide con `tree_bytes` antes de que la copia
-            // arranque; si un archivo crece mientras tanto, `done` puede
-            // terminar superando a `total`. Sin el tope a 100, `pct` se va
-            // por encima de 100 y "░".repeat(PROGRESS_BAR_CELLS - llenas) hace
-            // panic por desbordamiento en cuanto la sobra pasa de un ~3 %.
+            // `total` is measured with `tree_bytes` before the copy starts; if
+            // a file grows in the meantime, `done` can end up exceeding
+            // `total`. Without the cap at 100, `pct` goes above 100 and
+            // "░".repeat(PROGRESS_BAR_CELLS - filled) panics on overflow as
+            // soon as the excess goes past about 3 %.
             let pct = if *total == 0 { 0 } else { (done * 100 / total).min(100) };
-            let llenas = (pct as usize * PROGRESS_BAR_CELLS) / 100;
-            let cuerpo = vec![
+            let filled = (pct as usize * PROGRESS_BAR_CELLS) / 100;
+            let lines = vec![
                 Line::raw(label.clone()),
                 Line::raw(""),
                 Line::from(vec![
-                    Span::styled("█".repeat(llenas), Style::new().fg(theme::ACCENT)),
+                    Span::styled("█".repeat(filled), Style::new().fg(theme::ACCENT)),
                     Span::styled(
-                        "░".repeat(PROGRESS_BAR_CELLS - llenas),
+                        "░".repeat(PROGRESS_BAR_CELLS - filled),
                         Style::new().fg(Color::DarkGray),
                     ),
                     Span::raw(format!(" {pct}%")),
                 ]),
             ];
-            pintar(frame, area, "Working", Severity::Info, cuerpo, MODAL_WIDTH_PROGRESS);
+            draw_modal(frame, area, "Working", Severity::Info, lines, MODAL_WIDTH_PROGRESS);
         }
         Modal::Report { title, lines, scroll } => {
-            let cuerpo: Vec<Line> = lines
+            let body: Vec<Line> = lines
                 .iter()
                 .skip(*scroll as usize)
                 .map(|l| Line::raw(l.clone()))
-                .chain(std::iter::once(pie("j/k scroll · esc close")))
+                .chain(std::iter::once(footer("j/k scroll · esc close")))
                 .collect();
-            pintar(frame, area, title, Severity::Warn, cuerpo, MODAL_WIDTH_REPORT);
+            draw_modal(frame, area, title, Severity::Warn, body, MODAL_WIDTH_REPORT);
         }
         Modal::Help => {
-            let cuerpo: Vec<Line> = HELP.lines().map(|l| Line::raw(l.to_string())).collect();
-            pintar(frame, area, "Shortcuts", Severity::Info, cuerpo, MODAL_WIDTH_HELP);
+            let body: Vec<Line> = HELP.lines().map(|l| Line::raw(l.to_string())).collect();
+            draw_modal(frame, area, "Shortcuts", Severity::Info, body, MODAL_WIDTH_HELP);
         }
     }
 }
 
-// «Quit» tiene sección propia y va la última: `q` responde también con una
-// operación en curso —que es cuando de verdad hace falta saberlo, porque la
-// barra de progreso se parece mucho a una aplicación colgada— y Ctrl-C sale
-// desde cualquier modo. Por eso `q quit` ya no cuelga de la fila de «View»:
-// estaría dicho dos veces y en el sitio menos útil.
+// "Quit" has a section of its own and comes last: `q` answers even with an
+// operation in progress —which is when knowing it really matters, because the
+// progress bar looks a lot like a hung application— and Ctrl-C quits from any
+// mode. That is why `q quit` no longer hangs off the "View" row: it would be
+// said twice and in the least useful place.
 //
-// La tabla está alineada a mano en columnas de ancho fijo —sección 10, tecla
-// 8, descripción 11, tecla 8, descripción 13, tecla 6 y el resto— y ninguna
-// fila pasa de MODAL_WIDTH_HELP columnas. Las que rozan ese tope las parte
-// `Wrap` (el interior útil son cuatro columnas menos: dos de borde y dos de
-// padding) y por eso la altura del cuadro se calcula sobre filas ya envueltas
-// en `pintar`: contar líneas lógicas dejaría la sección «Quit» fuera.
+// The table is aligned by hand into fixed-width columns —section 10, key 8,
+// description 11, key 8, description 13, key 6 and the rest— and no row goes
+// past MODAL_WIDTH_HELP columns. The ones that brush against that cap get
+// broken by `Wrap` (the usable interior is four columns less: two of border
+// and two of padding) and that is why the height of the box is computed over
+// already wrapped rows in `draw_modal`: counting logical lines would leave the
+// "Quit" section out.
 const HELP: &str = "\
 Navigate  j k ↑↓  move       h l ←→  leave/enter  enter open
           g G     top/bottom ^d ^u   half page    ~     go home

@@ -1,10 +1,10 @@
-//! Estado de la aplicación y traducción de eventos a mutaciones.
+//! Application state and the translation of events into mutations.
 //!
-//! Tres modos: normal (navegar, marcar, ordenar), búsqueda y modal. El modo
-//! modal es el que custodia las operaciones que cambian el disco: ninguna de
-//! las cuatro —renombrar, mover, Papelera y borrado permanente— llega a
-//! `fs::ops` sin que el usuario haya aceptado antes el diálogo que la
-//! describe, y `Esc` cierra cualquiera de esos diálogos sin ejecutar nada.
+//! Three modes: normal (navigate, mark, sort), search and modal. The modal
+//! mode is the one that guards the operations that change the disk: none of
+//! the four —rename, move, Trash and permanent deletion— reaches `fs::ops`
+//! without the user having first accepted the dialog that describes it, and
+//! `Esc` closes any of those dialogs without running anything.
 
 mod editing;
 mod keys;
@@ -31,26 +31,27 @@ use crate::fs::search::RecursiveSearch;
 use crate::fs::sizer::SizeService;
 use crate::ui::preview::{self, Preview};
 
-use text::nombre_de;
+use text::name_of;
 
-// Los tipos de estado viven en `state`, pero se ven desde fuera como si
-// siguieran aquí: `ui` y los tests de integración importan `crate::app::Modal`
-// y compañía, y esa es la ruta que tiene que seguir valiendo.
+// The state types live in `state`, but from the outside they are seen as if
+// they were still here: `ui` and the integration tests import
+// `crate::app::Modal` and company, and that is the path that has to keep
+// working.
 pub use state::{Cut, Flow, Modal, Mode, PendingAction, SearchResults, Severity, Toast};
 
 pub struct App {
     pub cwd: PathBuf,
     pub entries: Vec<Entry>,
-    /// Índices de `entries` visibles; sin filtro, `0..len`.
+    /// Indices of the visible `entries`; with no filter, `0..len`.
     pub filtered: Vec<usize>,
-    /// Índice dentro de `filtered`.
+    /// Index within `filtered`.
     pub cursor: usize,
     pub list_state: ListState,
     pub parent_entries: Vec<Entry>,
     pub parent_cursor: usize,
     pub preview: Preview,
-    /// Instante de la última petición de vista previa aún sin resolver;
-    /// `None` cuando `preview` ya está al día. Ver `PREVIEW_DEBOUNCE`.
+    /// Instant of the latest preview request still unresolved; `None` when
+    /// `preview` is already up to date. See `PREVIEW_DEBOUNCE`.
     preview_pending_since: Option<Instant>,
     pub marks: HashSet<PathBuf>,
     pub clipboard: Option<Cut>,
@@ -60,42 +61,44 @@ pub struct App {
     pub toast: Option<Toast>,
     pub last_query: Option<String>,
     pub search: Option<RecursiveSearch>,
-    /// Instantánea de la columna central tomada al abrir el buscador —lo que
-    /// se veía y sobre qué estaba el cursor—, para que `Esc` la devuelva
-    /// exactamente como estaba. Se guarda por path y no por índice porque
-    /// `entries` puede reordenarse mientras se busca: basta con que llegue un
-    /// peso con la ordenación por tamaño activa.
+    /// Snapshot of the middle column taken when the search was opened —what
+    /// was on screen and what the cursor was sitting on—, so that `Esc` gives
+    /// it back exactly as it was. It is kept by path and not by index because
+    /// `entries` can be reordered while searching: one size arriving with the
+    /// sort by size active is enough.
     search_backup: Option<(Vec<PathBuf>, Option<PathBuf>)>,
-    /// Si lo recogido por el recorrido recursivo se ha quedado por delante de
-    /// lo puntuado. Lo resuelve `on_event(Tick)`, con el freno de
-    /// `RANK_THROTTLE`; ver el comentario de esa constante.
+    /// Whether what the recursive walk has collected has run ahead of what has
+    /// been ranked. `on_event(Tick)` settles it, with the `RANK_THROTTLE`
+    /// brake; see the comment on that constant.
     rank_pending: bool,
-    /// Cuándo terminó la última re-puntuación y cuánto costó, que es lo que
-    /// decide cuándo se permite la siguiente.
+    /// When the last re-ranking finished and how much it cost, which is what
+    /// decides when the next one is allowed.
     last_rank: Option<Instant>,
     rank_cost: Duration,
     pub icons: bool,
-    /// Si es `false`, `enter()` no entrega los archivos a la aplicación por
-    /// defecto del sistema. Los tests lo apagan: una suite no debe abrir
-    /// ventanas en el escritorio de quien la ejecuta.
+    /// If it is `false`, `enter()` does not hand files over to the system's
+    /// default application. The tests turn it off: a suite must not open
+    /// windows on the desktop of whoever runs it.
     pub open_files: bool,
-    /// Tope de rutas de una búsqueda recursiva. Es `SEARCH_PATH_LIMIT` salvo
-    /// en los tests, que lo bajan para poder ejercer el corte de verdad: un
-    /// aviso que solo se puede comprobar con 200 000 archivos en disco es un
-    /// aviso que nadie comprueba, y así fue como llegó a ser inalcanzable.
+    /// Cap on the number of paths of a recursive search. It is
+    /// `SEARCH_PATH_LIMIT` except in the tests, which lower it so that the
+    /// cut-off can really be exercised: a warning that can only be checked
+    /// with 200,000 files on disk is a warning nobody checks, and that is how
+    /// it came to be unreachable.
     pub search_limit: usize,
-    /// Por qué la columna central está vacía, cuando lo está porque `cwd` no
-    /// se dejó leer: `None` si se leyó bien. Es el motivo a secas («permiso
-    /// denegado»); la frase la compone quien dibuja. Sin esto, una carpeta sin
-    /// permisos se veía exactamente igual que una carpeta vacía.
+    /// Why the middle column is empty, when it is empty because `cwd` refused
+    /// to be read: `None` if it was read fine. It is the bare reason
+    /// ("permission denied"); the sentence is put together by whoever draws.
+    /// Without this, a folder with no permissions looked exactly like an empty
+    /// folder.
     pub listing_error: Option<String>,
-    /// Contador para animar el spinner.
+    /// Counter used to animate the spinner.
     pub frame: usize,
     op: Option<std::thread::JoinHandle<()>>,
-    /// Filas visibles de la columna central. No es configuración y por eso no
-    /// está en `config`: lo mide `ui::render` a partir del alto real de la
-    /// terminal en cada dibujado. El valor con el que nace solo tiene que
-    /// aguantar hasta el primer render.
+    /// Visible rows of the middle column. It is not configuration and that is
+    /// why it is not in `config`: `ui::render` measures it from the terminal's
+    /// real height on every draw. The value it is born with only has to hold
+    /// out until the first render.
     pub viewport: usize,
     pub tx: Sender<AppEvent>,
 }
@@ -141,71 +144,73 @@ impl App {
     pub fn on_event(&mut self, ev: AppEvent) -> Flow {
         match ev {
             AppEvent::Key(k) => self.on_key(k),
-            // El bucle principal redibuja tras cada lote de eventos y
-            // `ui::render` recalcula `viewport`, así que no hay nada que hacer.
+            // The main loop redraws after each batch of events and
+            // `ui::render` recomputes `viewport`, so there is nothing to do.
             AppEvent::Resize(_, _) => Flow::Continue,
             AppEvent::Size { path, state } => {
-                // El worker solo cachea el resultado final; el progreso parcial
-                // hay que guardarlo aquí o la lista nunca lo vería crecer.
-                let antes = self.sizes.get(&path).bytes();
+                // The worker only caches the final result; partial progress
+                // has to be stored here or the list would never see it grow.
+                let before = self.sizes.get(&path).bytes();
                 self.sizes.set(&path, state);
-                // Reordenar solo si cambió la clave de ordenación de ese path,
-                // y se pregunta por la caché en vez de mirar el estado que
-                // venía en el aviso: `set` puede haberlo rechazado por
-                // obsoleto (ver `sizer::guardar`), y entonces no ha cambiado
-                // nada que reordenar. Los avisos de progreso, además, llegan
-                // cada 100 ms por worker y no aportan bytes, así que reordenar
-                // con cada uno sería reordenar la carpeta entera decenas de
-                // veces por segundo para dejarla igual.
-                let despues = self.sizes.get(&path).bytes();
-                if self.opts.sort == SortKey::Size && antes != despues {
+                // Resort only if that path's sort key changed, and the cache
+                // is what gets asked instead of looking at the state that came
+                // in the notification: `set` may have turned it down as stale
+                // (see `sizer::store`), and then nothing that needs resorting
+                // has changed. Progress notifications, besides, arrive every
+                // 100 ms per worker and bring no bytes, so resorting on each
+                // one would mean reordering the whole folder dozens of times
+                // per second only to leave it the same.
+                let after = self.sizes.get(&path).bytes();
+                if self.opts.sort == SortKey::Size && before != after {
                     self.resort();
                 }
                 Flow::Continue
             }
             AppEvent::SearchBatch { paths, done, truncated } => {
-                // Solo se acumula mientras haya una búsqueda recursiva abierta:
-                // los lotes rezagados de un recorrido ya cancelado —cancelar
-                // levanta la bandera, pero el hilo aún puede tener un envío en
-                // vuelo— no deben resucitar unos resultados que ya no existen.
-                let mut recursiva = false;
+                // Only accumulate while a recursive search is open: the
+                // straggling batches of an already cancelled walk —cancelling
+                // raises the flag, but the thread may still have a send in
+                // flight— must not bring back results that no longer exist.
+                let mut recursive = false;
                 if let Mode::Search { query, results, .. } = &mut self.mode
                     && query.is_recursive()
                 {
-                    recursiva = true;
+                    recursive = true;
                     results.paths.extend(paths);
                     results.done |= done;
-                    // Lo dice el recorrido, no la cuenta de lo que llegó: el
-                    // recorrido para *al* alcanzar el tope, así que
-                    // `paths.len()` nunca lo supera y el aviso deducido de
-                    // ahí no se encendía jamás.
+                    // It is the walk that says so, not the count of what
+                    // arrived: the walk stops *on* reaching the cap, so
+                    // `paths.len()` never goes past it and the warning
+                    // deduced from there never once lit up.
                     results.truncated |= truncated;
                 }
-                // Fuera del `if let`: lo de abajo pide `&mut self` entero, y
-                // `query`/`results`/`cursor` de arriba son préstamos de
-                // `self.mode` que tienen que haberse soltado ya.
-                if recursiva {
-                    // Lo recogido ya no está puntuado, pero puntuarlo aquí
-                    // —una pasada completa por lote— es lo que convertía el
-                    // recorrido en O(n²) sobre el hilo del bucle. Se anota
-                    // como pendiente y lo resuelve el `Tick` con su freno; el
-                    // último lote sí se puntúa en el acto, porque es el
-                    // resultado final y nadie va a mandar otro.
+                // Outside the `if let`: what follows asks for the whole
+                // `&mut self`, and `query`/`results`/`cursor` above are
+                // borrows of `self.mode` that have to have been released by
+                // then.
+                if recursive {
+                    // What was collected is no longer ranked, but ranking it
+                    // here —a full pass per batch— is what turned the walk
+                    // into O(n²) on the loop's thread. It is noted down as
+                    // pending and the `Tick` settles it with its brake; the
+                    // last batch does get ranked on the spot, because it is
+                    // the final result and nobody is going to send another.
                     self.rank_pending = true;
                     if done {
                         self.rerank_now();
                     }
-                    // Un lote puede cambiar qué path cae bajo el cursor de
-                    // resultados sin que el usuario haya tocado una tecla, así
-                    // que la vista previa tiene que refrescarse también aquí,
-                    // no solo cuando se mueve el cursor.
+                    // A batch can change which path falls under the results
+                    // cursor without the user having touched a key, so the
+                    // preview has to be refreshed here too, not only when the
+                    // cursor moves.
                     self.update_preview();
                 }
                 Flow::Continue
             }
             AppEvent::OpProgress { done, total } => {
-                // Un aviso rezagado de una operación ya terminada no debe
-                // reabrir la barra: solo se hace caso si sigue en pantalla.
+                // A straggling notification from an already finished operation
+                // must not reopen the bar: it is only heeded if the bar is
+                // still on screen.
                 if let Mode::Modal(Modal::Progress { done: d, total: t, .. }) = &mut self.mode {
                     *d = done;
                     *t = total;
@@ -214,44 +219,45 @@ impl App {
             }
             AppEvent::OpDone { outcomes, label } => {
                 self.op = None;
-                let fallos: Vec<String> = outcomes
+                let failures: Vec<String> = outcomes
                     .iter()
                     .filter_map(|o| {
-                        o.error.as_ref().map(|e| format!("{}: {e}", nombre_de(&o.path)))
+                        o.error.as_ref().map(|e| format!("{}: {e}", name_of(&o.path)))
                     })
                     .collect();
 
-                // Los pesos cacheados de lo tocado —y los de `cwd`, que los
-                // contiene— dejan de valer: sin invalidarlos, la lista recién
-                // releída seguiría mostrando los de antes de la operación.
+                // The cached sizes of what was touched —and those of `cwd`,
+                // which contains them— stop being valid: without invalidating
+                // them, the freshly re-read list would keep showing the ones
+                // from before the operation.
                 for o in &outcomes {
                     self.sizes.invalidate(&o.path);
                 }
                 self.sizes.invalidate(&self.cwd);
-                // Lo marcado ya no está donde estaba (o no está).
+                // What was marked is no longer where it was (or is not there).
                 self.marks.clear();
                 self.reload();
 
-                let hechos = outcomes.len() - fallos.len();
-                // El participio de `label` («moved», «deleted», «moved to
-                // Trash») no concuerda en número, así que el resumen es la
-                // cifra y la etiqueta sin más; lo mismo vale para «failed»,
-                // que antes elegía entre «falló» y «fallaron».
-                let mut resumen = format!("{hechos} {label}");
-                if !fallos.is_empty() {
-                    resumen.push_str(&format!(", {} failed", fallos.len()));
+                let succeeded = outcomes.len() - failures.len();
+                // The participle of `label` ("moved", "deleted", "moved to
+                // Trash") does not agree in number, so the summary is the
+                // figure and the label and nothing more; the same goes for
+                // "failed", which used to pick between "falló" and "fallaron".
+                let mut summary = format!("{succeeded} {label}");
+                if !failures.is_empty() {
+                    summary.push_str(&format!(", {} failed", failures.len()));
                 }
-                let severidad = if fallos.is_empty() { Severity::Info } else { Severity::Warn };
-                self.toast(resumen, severidad);
+                let severity = if failures.is_empty() { Severity::Info } else { Severity::Warn };
+                self.toast(summary, severity);
 
-                // Un lote que solo funcionó a medias tiene que decir qué
-                // mitad: el resumen da el número, el informe da los nombres.
-                self.mode = if fallos.is_empty() {
+                // A batch that only half worked has to say which half: the
+                // summary gives the number, the report gives the names.
+                self.mode = if failures.is_empty() {
                     Mode::Normal
                 } else {
                     Mode::Modal(Modal::Report {
                         title: "Could not complete".to_string(),
-                        lines: fallos,
+                        lines: failures,
                         scroll: 0,
                     })
                 };
@@ -265,26 +271,26 @@ impl App {
                         self.toast = None;
                     }
                 }
-                // La re-puntuación de la búsqueda recursiva: los lotes solo
-                // dejan anotado que lo recogido se adelantó a lo puntuado, y
-                // es aquí donde se pone al día —como mucho una vez por freno—,
-                // en vez de una vez por lote.
+                // The re-ranking of the recursive search: the batches only
+                // leave a note that what was collected got ahead of what was
+                // ranked, and it is here that it catches up —at most once per
+                // brake window— instead of once per batch.
                 if self.rank_pending {
-                    let freno = RANK_THROTTLE.max(self.rank_cost * RANK_DUTY);
-                    if self.last_rank.is_none_or(|t| t.elapsed() >= freno) {
+                    let brake = RANK_THROTTLE.max(self.rank_cost * RANK_DUTY);
+                    if self.last_rank.is_none_or(|t| t.elapsed() >= brake) {
                         self.rerank_now();
                     }
                 }
-                // La vista previa, con la misma idea y su propio criterio:
-                // solo se recalcula si ha pasado el debounce desde la última
-                // petición. Mientras el cursor se sigue moviendo, cada nueva
-                // petición reinicia `preview_pending_since` y esta rama no se
-                // cumple, así que una ráfaga de teclas no dispara ni un solo
-                // cálculo hasta que el cursor se asienta.
+                // The preview, with the same idea and its own criterion: it is
+                // only recomputed if the debounce has elapsed since the last
+                // request. While the cursor keeps moving, each new request
+                // resets `preview_pending_since` and this branch does not
+                // hold, so a burst of keystrokes does not trigger a single
+                // computation until the cursor settles.
                 if self.preview_pending_since.is_some_and(|since| since.elapsed() >= PREVIEW_DEBOUNCE) {
-                    // `focused_path` en vez de `selected()`: durante una
-                    // búsqueda recursiva lo resaltado es un resultado de
-                    // `results.ranked`, no la fila del listado normal.
+                    // `focused_path` instead of `selected()`: during a
+                    // recursive search what is highlighted is a result from
+                    // `results.ranked`, not the row of the normal listing.
                     self.preview = match self.focused_path() {
                         Some(p) => preview::compute_path(&p, &self.opts, self.viewport),
                         None => Preview::None,
@@ -301,9 +307,9 @@ impl App {
     }
 }
 
-// El resto del comportamiento de `App` lo cubre el test de integración
-// `tests/navegacion.rs`; estos son solo del debounce de la vista previa, que
-// esa suite no ejerce porque no manda `AppEvent::Tick`.
+// The rest of `App`'s behaviour is covered by the integration test
+// `tests/navigation.rs`; these are only about the preview debounce, which that
+// suite does not exercise because it never sends `AppEvent::Tick`.
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -315,28 +321,28 @@ mod tests {
 
     use super::*;
 
-    fn tecla(c: char) -> AppEvent {
+    fn key(c: char) -> AppEvent {
         AppEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
     }
 
     #[test]
-    fn la_vista_previa_no_se_calcula_al_construir_la_app() {
-        // `App::new` deja pedida la vista previa inicial, pero calcularla —
-        // leer un archivo del disco— es trabajo de `on_event(Tick)`, no de la
-        // construcción.
+    fn the_preview_is_not_computed_when_the_app_is_built() {
+        // `App::new` leaves the initial preview requested, but computing it —
+        // reading a file from disk— is `on_event(Tick)`'s job, not the
+        // constructor's.
         let d = TempDir::new().unwrap();
-        fs::write(d.path().join("a.txt"), b"contenido").unwrap();
+        fs::write(d.path().join("a.txt"), b"content").unwrap();
         let (tx, _rx) = unbounded();
         let app = App::new(d.path().to_path_buf(), false, tx).unwrap();
         assert!(matches!(app.preview, Preview::None));
     }
 
     #[test]
-    fn un_tick_inmediato_no_basta_para_calcular_la_vista_previa() {
-        // Sin esperar el debounce, un `Tick` que llega justo después de mover
-        // el cursor no debe disparar el cálculo.
+    fn an_immediate_tick_is_not_enough_to_compute_the_preview() {
+        // Without waiting for the debounce, a `Tick` arriving right after
+        // moving the cursor must not set off the computation.
         let d = TempDir::new().unwrap();
-        fs::write(d.path().join("a.txt"), b"contenido").unwrap();
+        fs::write(d.path().join("a.txt"), b"content").unwrap();
         let (tx, _rx) = unbounded();
         let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
         app.on_event(AppEvent::Tick);
@@ -344,34 +350,34 @@ mod tests {
     }
 
     #[test]
-    fn mover_el_cursor_deprisa_no_calcula_una_vista_previa_por_fila() {
+    fn moving_the_cursor_fast_does_not_compute_one_preview_per_row() {
         let d = TempDir::new().unwrap();
-        fs::write(d.path().join("a.txt"), b"contenido de a").unwrap();
-        fs::write(d.path().join("b.txt"), b"contenido de b").unwrap();
+        fs::write(d.path().join("a.txt"), b"content of a").unwrap();
+        fs::write(d.path().join("b.txt"), b"content of b").unwrap();
         let (tx, _rx) = unbounded();
         let mut app = App::new(d.path().to_path_buf(), false, tx).unwrap();
         app.open_files = false;
 
-        // Simula mantener pulsada `j`: cada tecla reinicia el debounce antes
-        // de que le dé tiempo a cumplirse, así que ningún `Tick` intercalado
-        // debería llegar a calcular nada todavía.
+        // Simulates holding `j` down: each key resets the debounce before it
+        // has time to elapse, so no `Tick` in between should get to compute
+        // anything yet.
         for _ in 0..5 {
-            app.on_event(tecla('j'));
+            app.on_event(key('j'));
             app.on_event(AppEvent::Tick);
             assert!(
                 matches!(app.preview, Preview::None),
-                "no debe calcularse mientras el cursor sigue moviéndose"
+                "must not be computed while the cursor is still moving"
             );
         }
 
-        // El cursor se asienta: pasado el debounce, el próximo Tick sí
-        // calcula, y lo hace sobre la fila final, no sobre alguna intermedia
-        // por la que el cursor pasó de largo.
+        // The cursor settles: once the debounce has elapsed, the next Tick
+        // does compute, and it does so on the final row, not on some
+        // intermediate one the cursor swept past.
         thread::sleep(PREVIEW_DEBOUNCE + Duration::from_millis(40));
         app.on_event(AppEvent::Tick);
         assert!(
-            matches!(&app.preview, Preview::Text(v) if v.first().map(String::as_str) == Some("contenido de b")),
-            "tras asentarse debe calcular la vista previa de la fila final: {:?}",
+            matches!(&app.preview, Preview::Text(v) if v.first().map(String::as_str) == Some("content of b")),
+            "once settled it must compute the preview of the final row: {:?}",
             app.preview
         );
     }

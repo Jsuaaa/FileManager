@@ -1,268 +1,292 @@
 {
   "project": "fm",
-  "description": "Interfaz de usuario en inglés y modularización de src/app.rs con las constantes de configuración centralizadas",
-  "generated": "2026-07-30",
-  "branch": "refactor/ingles-y-modularizacion",
-  "base": "master",
+  "description": "Todo el código a inglés, cuadro de atajos rediseñado y tres funciones nuevas: crear archivos, abrir una pestaña de terminal en la carpeta actual y previsualizar imágenes y SVG",
+  "generated": "2026-07-31",
+  "spec": "docs/superpowers/specs/2026-07-31-codigo-en-ingles-y-nuevas-funciones-design.md",
+  "branch": "feature/codigo-en-ingles-y-nuevas-funciones",
+  "base": "main",
   "conventions": {
     "verify": "cargo test && cargo clippy --all-targets -- -D warnings",
-    "language": "Texto visible al usuario en INGLÉS. Comentarios y doc-comments en ESPAÑOL, sin excepción.",
-    "identifiers": "NO se renombran identificadores existentes (haya los que haya en español): eso ensuciaría el diff y no es lo pedido. Lo nuevo que se cree sí se nombra en inglés.",
-    "behaviour": "Ningún cambio de comportamiento. La ola B no toca ni un test; si un test falla, es que el refactor está mal.",
+    "language": "TODO el código en INGLÉS, sin excepción: identificadores, comentarios, doc-comments, nombres de test y mensajes de assert!. La conversación con el usuario sigue en español. README.md y docs/context/README.md se quedan en español: son documentación, no código.",
+    "build_dir": "export CARGO_TARGET_DIR=/tmp/fm-target antes de compilar. El repositorio vive en un volumen exFAT donde cargo no puede usar enlaces duros y cada compilación copia el árbol entero.",
+    "behaviour": "La ola A no cambia ni un literal de texto ni el significado de ningún test: traducir es renombrar y reescribir prosa. Si un test falla, el refactor está mal.",
+    "comments": "Los comentarios se traducen ENTEROS. Son el porqué de cada decisión y son lo más valioso del repositorio: resumirlos es perderlos.",
     "commit_policy": "Las tareas con parallel=true NO commitean: el orquestador agrupa el commit al cerrar cada ola, para no colisionar en el índice de git."
   },
   "glossary": {
-    "_nota": "Vocabulario CERRADO. Los agentes de la ola C traducen en paralelo y solo coinciden si se ciñen a esto. Las comillas angulares «» pasan a comillas dobles rectas.",
-    "dialogos": {
-      "Renombrar «{n}»": "Rename \"{n}\"",
-      "Mover aquí": "Move here",
-      "Mover a la Papelera": "Move to Trash",
-      "Borrado PERMANENTE": "PERMANENT deletion",
-      "Borrado PERMANENTE de {}": "PERMANENT deletion of {}",
-      "Desde  {}": "From  {}",
-      "Hasta  {}": "To    {}",
-      "No se pudo completar": "Could not complete",
-      "Trabajando": "Working",
-      "Atajos": "Shortcuts",
-      "Escribe «{expected}» para confirmar:": "Type \"{expected}\" to confirm:",
-      "borrar (palabra que hay que escribir)": "delete",
-      "… y {} más": "… and {} more",
-      "carpeta (peso aún sin calcular)": "folder"
+    "_nota": "Vocabulario CERRADO de los identificadores que cruzan de módulo. Son los únicos que dos agentes distintos pueden escribir a la vez, y solo encajan si nadie improvisa. Todo lo demás es privado a su archivo y lo nombra quien lo traduce.",
+    "identificadores_compartidos": {
+      "app::text::motivo_de": "app::text::reason_for",
+      "app::text::nombre_de": "app::text::name_of",
+      "app::text::cursor_antes_de_la_extension": "app::text::cursor_before_extension",
+      "app::editing::insertar": "app::editing::insert",
+      "app::editing::borrar_atras": "app::editing::delete_back",
+      "app::editing::mover_izquierda": "app::editing::move_left",
+      "app::editing::mover_derecha": "app::editing::move_right"
     },
-    "pies_y_pistas": {
-      "enter confirmar · esc cancelar": "enter confirm · esc cancel",
-      "enter aceptar · esc cancelar": "enter accept · esc cancel",
-      "j/k desplazar · esc cerrar": "j/k scroll · esc close",
-      "j/k mover · / buscar · r renombrar · d papelera · ? ayuda": "j/k move · / search · r rename · d trash · ? help",
-      "trabajando… · q salir (deja el trabajo a medias)": "working… · q quit (leaves the job half-done)"
+    "archivos_de_test": {
+      "tests/busqueda.rs": "tests/search.rs",
+      "tests/navegacion.rs": "tests/navigation.rs",
+      "tests/operaciones.rs": "tests/operations.rs"
     },
-    "columnas_y_vista_previa": {
-      "N elementos (barra de estado)": "N items",
-      "N marcado / N marcados": "N marked (invariable)",
-      "N cortado / N cortados": "N cut (invariable)",
-      "resultado / resultados": "result / results",
-      " · límite alcanzado": " · limit reached",
-      "No se puede leer «{n}»": "Cannot read \"{n}\"",
-      "h · volver a la carpeta anterior": "h · back to the previous folder",
-      "vista previa (título por defecto)": "preview",
-      "(vacío)": "(empty)",
-      "sin permiso de lectura": "no read permission",
-      "binario": "binary",
-      "archivo {EXT}": "{EXT} file",
-      "Tamaño   / Modif.   / Permisos ": "Size     / Modified / Perms    (mantener el ancho de 9 columnas para que sigan alineados)"
-    },
-    "toasts": {
-      "No hay nada que cortar": "Nothing to cut",
-      "{} · p para pegar aquí": "{} · p to paste here",
-      "No hay nada cortado": "Nothing has been cut",
-      "El origen y el destino son la misma carpeta": "Source and destination are the same folder",
-      "Renombrado a «{}»": "Renamed to \"{}\"",
-      "No se pudo renombrar: {err}": "Could not rename: {err}",
-      "No se pudo abrir «{n}»: {err}": "Could not open \"{n}\": {err}",
-      "«{x}» ya no existe · se sube a {ruta}": "\"{x}\" no longer exists · moving up to {path}",
-      "Moviendo {}…": "Moving {}…",
-      "Enviando {} a la Papelera…": "Moving {} to Trash…",
-      "Borrando {}…": "Deleting {}…"
-    },
-    "participios_de_resumen": {
-      "_nota": "En español concuerdan en número y `conteo()` existía solo para eso. En inglés son invariables, así que la pluralización se reduce a los sustantivos.",
-      "movidos": "moved",
-      "enviados a la Papelera": "moved to Trash",
-      "borrados": "deleted",
-      "cortados": "cut",
-      "{n} falló / {n} fallaron": "{n} failed (sin condicional)"
-    },
-    "motivos_de_listado_ilegible": {
-      "permiso denegado": "permission denied",
-      "ya no existe": "no longer exists",
-      "no es una carpeta": "not a folder",
-      "no se pudo leer": "could not be read"
-    },
-    "orden_y_fechas": {
-      "nombre / peso / fecha / tipo": "name / size / date / kind",
-      "hoy {HH:MM}": "today {HH:MM}",
-      "ayer {HH:MM}": "yesterday {HH:MM}",
-      "hace {n} días": "{n} days ago"
-    },
-    "errores_de_operacion": {
-      "«{0}» ya existe": "\"{0}\" already exists",
-      "«{from}» y «{to}» son el mismo archivo: los dos nombres apuntan al mismo contenido": "\"{from}\" and \"{to}\" are the same file: both names point to the same content",
-      "no se puede mover una carpeta dentro de sí misma": "cannot move a folder into itself",
-      "«{0}» ya está en la carpeta de destino": "\"{0}\" is already in the destination folder",
-      "no existe: {0}": "does not exist: {0}",
-      "nombre inválido: «{0}»": "invalid name: \"{0}\"",
-      "PartialCopyRemoved": "could not copy to \"{destination}\": {cause}; the half-finished copy left in the destination has been removed and the original is intact",
-      "PartialCopyLeft": "could not copy to \"{destination}\": {cause}; a half-finished copy is left in the destination and could not be removed ({cleanup}); the original is intact",
-      "SourceNotRemoved": "\"{origin}\" was copied to \"{destination}\" in full, but the original could not be removed ({cause}): nothing has been lost, there is a complete copy in each place",
-      "no queda ningún nombre temporal libre para renombrar": "no free temporary name left for renaming",
-      "no se pudo renombrar ({e}) y el archivo ha quedado en «{}»": "could not rename ({e}) and the file was left at \"{}\""
+    "vocabulario_recurrente": {
+      "_nota": "Sugerencias para que la traducción suene igual en todo el árbol. No es obligatorio pero sí recomendable.",
+      "peso / tamaño": "size",
+      "ruta": "path",
+      "carpeta": "folder (en texto), dir (en código)",
+      "listado": "listing",
+      "fila": "row",
+      "marco": "frame_block / block",
+      "cuerpo": "body",
+      "ancho / alto": "width / height",
+      "hilo": "thread",
+      "lote": "batch",
+      "freno": "throttle",
+      "tope": "limit",
+      "recorrido": "walk",
+      "puntuar": "rank / score",
+      "árbol (de prueba)": "tree",
+      "tecla": "key",
+      "anterior / siguiente": "previous / next"
     }
   },
   "waves": [
-    { "id": "A", "tasks": [1], "parallel": false, "note": "Constantes de configuración a un módulo propio. Va primero porque la ola B mueve el código que las usa." },
-    { "id": "B", "tasks": [2, 3], "parallel": false, "note": "app.rs → app/. Refactor puro: los tests no se tocan y tienen que seguir pasando." },
-    { "id": "C", "tasks": [4, 5, 6], "parallel": true, "note": "Traducción de la interfaz. Archivos disjuntos; cada agente actualiza los tests de lo que traduce." },
-    { "id": "D", "tasks": [7], "parallel": false, "note": "Verificación final y documentación" }
+    { "id": "A", "tasks": [1, 2, 3, 4, 5, 6], "parallel": true, "note": "Traducción del código a inglés. Archivos disjuntos; el glosario fija lo que cruza de módulo." },
+    { "id": "B", "tasks": [7], "parallel": false, "note": "Andamiaje de las funciones nuevas: dependencias, constantes, campos y firmas con todo!(). Lo hace el orquestador para que la ola C no comparta ni un archivo." },
+    { "id": "C", "tasks": [8, 9, 10], "parallel": true, "note": "Rellenar los cuerpos que dejó la ola B. Archivos disjuntos." },
+    { "id": "D", "tasks": [11], "parallel": false, "note": "End-to-end, documentación y cierre." }
   ],
   "tasks": [
     {
       "id": 1,
-      "title": "Centralizar las constantes de configuración en src/config.rs",
+      "title": "Traducir a inglés el estado y los helpers de App",
       "wave": "A",
-      "parallel": false,
+      "parallel": true,
       "depends_on": [],
-      "commit": true,
-      "status": "done",
-      "files": {
-        "create": ["src/config.rs"],
-        "modify": ["src/lib.rs", "src/app.rs", "src/event.rs", "src/fs/search.rs", "src/fs/sizer.rs", "src/ui/preview.rs", "src/ui/theme.rs", "src/ui/modal.rs", "src/ui/panes.rs", "src/main.rs"]
-      },
-      "produces": "Un único sitio donde se ajusta el comportamiento de la aplicación: tiempos, topes, márgenes, umbrales y proporciones de la interfaz.",
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/app/mod.rs", "src/app/state.rs", "src/app/text.rs", "src/app/editing.rs"] },
+      "produces": "El núcleo de `app/` en inglés: la struct App con sus comentarios de campo, los tipos de estado, los helpers de texto y la edición del buffer.",
       "detalle": [
-        "Mueve a `config`, agrupadas por bloques con un comentario de sección: TOAST_FRAMES, SIZE_MARGIN, PREVIEW_DEBOUNCE, SEARCH_RANK_LIMIT, RANK_THROTTLE, RANK_DUTY, MAX_LISTA (renómbrala DIALOG_LIST_MAX, es nueva ubicación y el nombre estaba a medio castellanizar), PROGRESS_THROTTLE (todas de app.rs); SEARCH_PATH_LIMIT (fs/search.rs); PREVIEW_SNIFF (era SNIFF en ui/preview.rs); SIZE_WORKERS (el 4 literal de App::new); TICK (los 120 ms literales de event.rs).",
-        "Añade además las que hoy son números sueltos dentro de la interfaz: MODAL_WIDTH_CONFIRM=60, MODAL_WIDTH_PROGRESS=50, MODAL_WIDTH_REPORT=70, MODAL_WIDTH_HELP=66, PROGRESS_BAR_CELLS=40 (ui/modal.rs) y PANE_PARENT_PCT=20, PANE_CURRENT_PCT=45, PANE_PREVIEW_PCT=35 (ui/panes.rs).",
-        "El tema visual (ACCENT, SPINNER y los umbrales MB/GB de color) NO se mueve: son decisiones de paleta y su sitio es ui/theme.rs. Sí exporta desde config los umbrales de color SIZE_NOTABLE/SIZE_HEAVY/SIZE_HUGE si con ello theme.rs queda más legible; si no, déjalos donde están y dilo en el informe.",
-        "Cada constante conserva ÍNTEGRO su comentario explicativo actual: son el porqué de cada número y es justo lo que no se puede perder al moverlas.",
-        "`SEARCH_RANK_LIMIT` es pública y la usa ui/panes.rs vía `crate::app::SEARCH_RANK_LIMIT`. Actualiza el import al sitio nuevo; no dejes re-exports de compatibilidad, que el objetivo es que haya un solo sitio.",
-        "Declara `pub mod config;` en src/lib.rs."
+        "Renombra según el glosario `identificadores_compartidos`: `motivo_de`→`reason_for`, `nombre_de`→`name_of`, `cursor_antes_de_la_extension`→`cursor_before_extension`, `insertar`→`insert`, `borrar_atras`→`delete_back`, `mover_izquierda`→`move_left`, `mover_derecha`→`move_right`. Otros archivos los importan y confían en esos nombres exactos.",
+        "Traduce TODOS los comentarios y doc-comments enteros, incluidos los largos: el de `search_backup`, el de `search_limit`, el de `listing_error`, el de `viewport`, el bloque de `AppEvent::SearchBatch` y el de `AppEvent::Size` en `on_event`, y el bloque de cabecera de `editing.rs` sobre los índices de bytes.",
+        "En `text.rs`, el doc-comment de `items` explica por qué desapareció la función `conteo` y la concordancia de número del castellano. Ese porqué se mantiene: sigue explicando una decisión viva.",
+        "Las tres funciones de test del final de `mod.rs` (debounce de la vista previa) pasan a inglés: nombre, comentarios y mensajes de assert. El helper `tecla` → `key`.",
+        "Ni un literal de texto en pantalla cambia."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": ["cargo test"]
     },
     {
       "id": 2,
-      "title": "Partir app.rs: tipos de estado y funciones libres",
-      "wave": "B",
-      "parallel": false,
-      "depends_on": [1],
-      "commit": true,
-      "status": "done",
-      "files": {
-        "create": ["src/app/mod.rs", "src/app/state.rs", "src/app/text.rs", "src/app/editing.rs"],
-        "delete": ["src/app.rs"]
-      },
-      "produces": "src/app.rs convertido en el módulo src/app/, con los tipos y los helpers ya fuera; los `impl App` siguen todos en mod.rs (los reparte la tarea 3).",
+      "title": "Traducir a inglés las teclas, la navegación, las operaciones y la búsqueda de App",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/app/keys.rs", "src/app/navigation.rs", "src/app/operations.rs", "src/app/search.rs"] },
+      "produces": "Los cuatro archivos de comportamiento de `app/` en inglés.",
       "detalle": [
-        "`state.rs`: Flow, Severity, PendingAction, Modal, Mode, SearchResults, Toast, Cut. Con sus doc-comments tal cual.",
-        "`text.rs`: las funciones libres de formateo — motivo_de, nombre_de, cursor_antes_de_la_extension, conteo — con sus tests si los tuvieran.",
-        "`editing.rs`: insertar, borrar_atras, mover_izquierda, mover_derecha, con el comentario de bloque sobre los índices de bytes y los caracteres multibyte, que es la razón de ser del archivo entero.",
-        "`mod.rs`: el doc-comment de módulo actual, `pub use` de lo de state.rs para que `crate::app::Modal` y compañía sigan resolviendo igual (ui/ y tests/ importan de ahí y NO se tocan), la struct App, el enum Job, el enum Respuesta y todos los `impl App` por ahora.",
-        "Los tests `#[cfg(test)] mod tests` del final de app.rs (los tres del debounce de la vista previa) se quedan en mod.rs.",
-        "Visibilidad: lo que cruce de módulo va con `pub(super)` o `pub(crate)` según haga falta; nada pasa a `pub` sin motivo.",
-        "Ni un literal de texto cambia en esta tarea: es un movimiento puro."
+        "Usa los nombres del glosario para lo que importas de `text` y de `editing`: esos archivos los traduce otro agente a la vez y esos son los nombres acordados.",
+        "`enum Respuesta` → `Response`, con variantes `Nothing`, `Close`, `Confirm`, `Quit` (no `None`, que se lee como `Option::None`).",
+        "En `operations.rs`: `describir`→`describe`, `es_dir`→`is_dir`, `peso_de`→`size_of`. Conserva ARRIBA DEL TODO el comentario de bloque «Operaciones de archivo» traducido: documenta la invariante de que `confirm()` es la única puerta hacia `fs::ops`, que es la razón de ser de toda la capa de modales.",
+        "Los comentarios de bloque de cabecera de los cuatro archivos («Mapa de teclas», «Navegación», «Operaciones de archivo», «Búsqueda») se traducen enteros, no se resumen.",
+        "Cuidado con los comentarios largos y densos: el de `ascend_if_gone`, el de `reload` sobre por qué se reordena contra la caché, el de `resort` sobre el filtro activo, el de `refresh_search` sobre la regla del recorrido único, el de `jump_match` sobre el orden visible. Todos tienen que sobrevivir enteros.",
+        "Ni un literal de texto en pantalla cambia."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": ["cargo test"]
     },
     {
       "id": 3,
-      "title": "Repartir los impl de App por responsabilidad",
+      "title": "Traducir a inglés fs/ops.rs",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/ops.rs", "src/fs/mod.rs"] },
+      "produces": "El archivo más grande del proyecto (834 líneas, mitad tests inline) en inglés.",
+      "detalle": [
+        "Los `#[error(...)]` de `OpError` son texto de interfaz y YA están en inglés: no se tocan.",
+        "Traduce los doc-comments de `same_file`, `only_case_differs`, `temp_name`, `rename`, `copy_tree` y la función de limpieza del destino a medias. Son el registro de tres defectos de pérdida de datos que costaron caro: se traducen enteros y sin suavizar.",
+        "Los tests inline pasan a inglés en nombre, comentarios y mensajes de assert. Varios documentan el defecto que fijan («Finding N: …»): esa explicación se traduce entera.",
+        "Ni un literal de texto en pantalla cambia."
+      ],
+      "verify": ["cargo test fs::ops"]
+    },
+    {
+      "id": 4,
+      "title": "Traducir a inglés el resto de fs/",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/fs/entry.rs", "src/fs/format.rs", "src/fs/listing.rs", "src/fs/search.rs", "src/fs/sizer.rs"] },
+      "produces": "El núcleo de sistema de archivos en inglés: entradas, formateo, listado, búsqueda difusa y servicio de pesos.",
+      "detalle": [
+        "`fs::search::puntuar` → `score` (o `rank_one`), `fs::sizer::guardar` → `store`. Ambas son privadas de su archivo, pero hay comentarios en OTROS archivos que las citan por su nombre; si cambias el nombre, la cita se queda coja. No hace falta que la arregles tú —lo hará la ola D—, pero anótalo en tu informe.",
+        "`sizer.rs` es el archivo con la concurrencia más delicada: generación, cancelación, caché y carreras. Sus comentarios explican por qué cada `Ordering` y cada comparación de generación son los que son. Se traducen enteros.",
+        "`search.rs`: el comentario sobre por qué TODOS los filtros de `ignore` van desactivados (respetar `.gitignore` escondería `target/` y `node_modules/`, que es justo lo que el usuario busca) es de los que evitan que alguien «arregle» algo que no está roto. Entero.",
+        "`format.rs` y `listing.rs`: las etiquetas visibles («today», «yesterday», «name»/«size»/«date»/«kind») ya están en inglés y no se tocan.",
+        "Los tests inline y sus helpers (`arbol`, `nombres`, `entradas`) pasan a inglés."
+      ],
+      "verify": ["cargo test fs::"]
+    },
+    {
+      "id": 5,
+      "title": "Traducir a inglés ui/, main.rs, lib.rs, config.rs y event.rs",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [],
+      "commit": false,
+      "status": "pending",
+      "files": { "modify": ["src/ui/mod.rs", "src/ui/theme.rs", "src/ui/panes.rs", "src/ui/preview.rs", "src/ui/statusbar.rs", "src/ui/modal.rs", "src/main.rs", "src/lib.rs", "src/config.rs", "src/event.rs"] },
+      "produces": "Toda la capa de dibujado, el arranque y la configuración en inglés.",
+      "detalle": [
+        "Renombra los helpers privados: `marco`→`block_for` o `frame_block`, `fila`→`row`, `cabecera_busqueda`→`search_header`, `pintar`→`paint` o `draw_modal`, `pie`→`footer`, `filas_envueltas`→`wrapped_rows`, `entrada`→`query_line` (en `statusbar.rs`) y `entrada`→`entry` (en el `mod tests` de `theme.rs`).",
+        "`config.rs` es todo comentarios: cada constante lleva escrito el porqué de su número y eso es exactamente lo que no se puede perder. Tradúcelos enteros, uno a uno. Los nombres de las constantes ya están en inglés.",
+        "En `modal.rs`, el comentario de bloque sobre la tabla HELP explica por qué «Quit» va aparte y la última, y por qué la altura se calcula sobre filas ya envueltas. Tradúcelo; la ola C reescribirá la tabla, pero ese porqué sigue valiendo.",
+        "En `preview.rs` y `statusbar.rs` hay comentarios largos sobre la pluralización inglesa y sobre el corte de 8 KB que parte un carácter multibyte: enteros.",
+        "El test inline de `main.rs` y los de `preview.rs` y `theme.rs` pasan a inglés.",
+        "Ni un literal de texto en pantalla cambia: `HELP`, los pies de los modales y las pistas de la barra de estado se quedan exactamente como están."
+      ],
+      "verify": ["cargo test ui::", "cargo test --bin fm"]
+    },
+    {
+      "id": 6,
+      "title": "Traducir a inglés los tests de integración y renombrar sus archivos",
+      "wave": "A",
+      "parallel": true,
+      "depends_on": [],
+      "commit": false,
+      "status": "pending",
+      "files": {
+        "rename": ["tests/busqueda.rs → tests/search.rs", "tests/navegacion.rs → tests/navigation.rs", "tests/operaciones.rs → tests/operations.rs"],
+        "modify": ["tests/ui_modal.rs", "tests/ui_panes.rs", "tests/ui_statusbar.rs"]
+      },
+      "produces": "Las seis suites de integración en inglés, con los tres archivos en español renombrados.",
+      "detalle": [
+        "Renombra con `git mv`, no borrando y creando: el historial de estos archivos importa.",
+        "Nombres de test, helpers (`tecla`→`key`, `app_en`→`app_in`, `arbol`→`tree`, `nombres`→`names`), comentarios y mensajes de `assert!`, todo a inglés.",
+        "Los mensajes de assert son diagnóstico para quien programa. Hasta ahora se quedaban en español a propósito; con la regla nueva pasan a inglés como el resto.",
+        "Lo que comprueba cada test NO cambia: mismos `contains`, mismos valores esperados, mismos literales de interfaz. Si te ves aflojando una comprobación para que pase, párate: el fallo está en otro sitio.",
+        "Usa los nombres del glosario para lo que importes del crate; los tests solo tocan API pública (`App`, `AppEvent`, `Modal`, `SortKey`, `SizeState`), que ya está en inglés."
+      ],
+      "verify": ["cargo test --test search", "cargo test --test navigation", "cargo test --test operations", "cargo test --test ui_modal", "cargo test --test ui_panes", "cargo test --test ui_statusbar"]
+    },
+    {
+      "id": 7,
+      "title": "Andamiaje de las funciones nuevas: dependencias, constantes, campos y firmas",
       "wave": "B",
       "parallel": false,
-      "depends_on": [2],
+      "depends_on": [1, 2, 3, 4, 5, 6],
       "commit": true,
-      "status": "done",
+      "status": "pending",
+      "owner": "orquestador",
       "files": {
-        "create": ["src/app/keys.rs", "src/app/navigation.rs", "src/app/operations.rs", "src/app/search.rs"],
-        "modify": ["src/app/mod.rs"]
+        "create": ["src/terminal.rs"],
+        "modify": ["Cargo.toml", "src/lib.rs", "src/config.rs", "src/app/mod.rs", "src/app/state.rs", "src/ui/preview.rs"]
       },
-      "produces": "mod.rs reducido a la struct App, su constructor y on_event; cada grupo de métodos en el archivo que le corresponde.",
+      "produces": "El proyecto compilando y en verde con todo el andamiaje puesto: dependencias resueltas, constantes nuevas, campos nuevos de App, `PendingAction::Create`, `Preview::Image` y las firmas de `terminal.rs` con `todo!()`.",
       "detalle": [
-        "`keys.rs`: on_key, on_key_normal, on_key_modal, el enum Respuesta. Es el mapa de teclas y nada más.",
-        "`navigation.rs`: selected, focused_path, targets, move_cursor, set_cursor, clamp_cursor, select_path, visible_paths, filter_active, mark_all, enter, leave, goto, ascend_if_gone, reload, resort, request_visible_sizes, update_preview.",
-        "`operations.rs`: el enum Job, ask_rename, cut, ask_paste, ask_trash, ask_delete_permanent, confirm, rename_now, spawn_op, describir, es_dir, peso_de, join_op. Conserva ARRIBA DEL TODO el comentario de bloque «Operaciones de archivo», que documenta la invariante de que confirm() es la única puerta hacia fs::ops.",
-        "`search.rs`: on_key_search, open_search, refresh_search, rerank_now, accept_search, cancel_search, restore_listing, move_search_cursor, jump_match, con su comentario de bloque «Búsqueda».",
-        "En mod.rs quedan: doc-comment del módulo, re-exports, struct App con sus campos y comentarios, App::new, on_event, toast y el `mod tests`.",
-        "Cuidado con la visibilidad de los campos privados de App (preview_pending_since, search_backup, rank_pending, last_rank, rank_cost, op): los submódulos son descendientes de `app`, así que los ven; los MÉTODOS privados no, y necesitan `pub(super)`.",
-        "Ni un literal de texto cambia. Los tests no se tocan: que sigan pasando es la prueba de que el reparto es correcto."
+        "Cargo.toml: `ratatui-image` (default-features=false, features=[\"crossterm\"]), `image` (default-features=false, features=[\"png\",\"jpeg\",\"gif\",\"webp\",\"bmp\"]) y `resvg` (default-features=false, sin texto ni fuentes del sistema).",
+        "config.rs: `NEW_FILE_EXTENSIONS`, `PREVIEW_IMAGE_MAX_BYTES`, `MODAL_WIDTH_HELP` a 72, y las constantes de anchos de columna del cuadro de atajos.",
+        "app/state.rs: `PendingAction::Create(PathBuf)`.",
+        "app/mod.rs: campos `spawn_terminal: bool` (true en producción, lo apagan los tests), `picker` y `preview_cells: (u16, u16)`; y el paso del contexto de vista previa desde `on_event`.",
+        "ui/preview.rs: variante `Preview::Image` y el parámetro nuevo de `compute`/`compute_path`, con la rama de imagen aún sin rellenar.",
+        "src/terminal.rs: `Launcher`, `detect`, `command_for` y `open_here`, con cuerpos `todo!()` y los doc-comments ya escritos.",
+        "Al terminar, `cargo test` y `cargo clippy --all-targets -- -D warnings` tienen que seguir en verde."
       ],
       "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
     },
     {
-      "id": 4,
-      "title": "Traducir la interfaz: diálogos, toasts y resúmenes de App",
+      "id": 8,
+      "title": "Rediseñar el cuadro de atajos para que se entienda de un vistazo",
       "wave": "C",
       "parallel": true,
-      "depends_on": [3],
+      "depends_on": [7],
       "commit": false,
-      "status": "done",
-      "files": {
-        "modify": ["src/app/mod.rs", "src/app/operations.rs", "src/app/search.rs", "src/app/navigation.rs", "src/app/text.rs", "tests/operaciones.rs", "tests/navegacion.rs", "tests/busqueda.rs"]
-      },
-      "produces": "Todo lo que App pone en pantalla, en inglés: títulos y cuerpos de los cuatro diálogos, toasts, etiquetas de progreso y el informe de fallos.",
+      "status": "pending",
+      "files": { "modify": ["src/ui/modal.rs", "tests/ui_modal.rs"] },
+      "produces": "El modal de `?` rediseñado: una acción por línea, dos columnas de secciones, teclas resaltadas y ni una línea que se parta.",
       "detalle": [
-        "Sigue el glossary al pie de la letra: hay dos agentes más traduciendo a la vez y solo encajan si nadie improvisa.",
-        "`conteo(n, plural)` existía para quitarle la ese al participio español. En inglés los participios son invariables, así que sustitúyela por un helper `items(n)` -> \"1 item\"/\"5 items\" y usa `format!(\"{n} {label}\")` para los resúmenes. Deja el porqué escrito en un comentario: quien lea el código tiene que entender por qué desapareció la concordancia.",
-        "En `ask_delete_permanent`, la palabra que hay que escribir cuando son varios pasa de «borrar» a \"delete\". El test tests/operaciones.rs que la comprueba se actualiza aquí.",
-        "El aviso del ascenso automático (tests/navegacion.rs comprueba `contains(\"ya no existe\")`) pasa a \"no longer exists\".",
-        "NO toques src/ui/**, src/fs/** ni src/main.rs: son de las tareas 5 y 6.",
-        "Comentarios y doc-comments SIEMPRE en español, incluidos los que expliquen los textos nuevos."
+        "Sustituye la constante `HELP` (un `&str` con columnas alineadas a mano) por una tabla de datos: secciones con nombre y filas `(tecla, acción)`. El renderizador calcula la alineación y arma los `Line` con estilo. Que la alineación la calcule el código y no los espacios de un literal es lo que impide que se vuelva a torcer.",
+        "Seis secciones en dos columnas: MOVE / FILES, FIND / SELECT, VIEW / APP. El boceto exacto está en el spec, §3.",
+        "Las teclas van en el color de acento (`theme::ACCENT`) y las cabeceras de sección resaltadas; la acción, en texto normal.",
+        "Verbos claros, no jerga: «out / into», «filter here», «search subtree», «delete forever», «select / deselect», «terminal here», «new file».",
+        "INCLUYE ya las dos teclas que añade la tarea 9: `a` (new file) y `t` (terminal here). Están fijadas en el spec y no dependen de que esa tarea haya terminado.",
+        "Ninguna línea puede pasar del interior del cuadro (`MODAL_WIDTH_HELP` menos 4: dos de borde y dos de padding). Añade un test que lo compruebe fila por fila, para que nadie vuelva a meter una línea que `Wrap` parta.",
+        "Actualiza `tests/ui_modal.rs`: las comprobaciones actuales citan el texto viejo («permanent deletion», «quit from any mode»…). Cámbialas al texto nuevo SIN aflojar lo que comprueban: la última línea tiene que seguir entrando en el cuadro en una terminal de 90×25, que es el defecto que esos tests fijan.",
+        "NO toques `src/app/**` ni ningún otro archivo: son de las tareas 9 y 10."
       ],
-      "verify": ["cargo test --test operaciones", "cargo test --test navegacion", "cargo test --test busqueda"]
+      "verify": ["cargo test --test ui_modal", "cargo test ui::"]
     },
     {
-      "id": 5,
-      "title": "Traducir la interfaz: columnas, vista previa, barra de estado y modales",
+      "id": 9,
+      "title": "Crear archivos con «a» y abrir una pestaña de terminal con «t»",
       "wave": "C",
       "parallel": true,
-      "depends_on": [3],
+      "depends_on": [7],
       "commit": false,
-      "status": "done",
+      "status": "pending",
       "files": {
-        "modify": ["src/ui/modal.rs", "src/ui/statusbar.rs", "src/ui/panes.rs", "src/ui/preview.rs", "tests/ui_modal.rs", "tests/ui_panes.rs", "tests/ui_statusbar.rs"]
+        "create": ["tests/terminal.rs"],
+        "modify": ["src/terminal.rs", "src/fs/ops.rs", "src/app/keys.rs", "src/app/operations.rs", "tests/operations.rs"]
       },
-      "produces": "Todo lo que dibuja ui/ en inglés, incluida la tabla de atajos de «?».",
+      "produces": "Las dos acciones nuevas funcionando y probadas: `a` crea archivos y carpetas, `t` abre una pestaña de terminal en la carpeta que se está mirando.",
       "detalle": [
-        "La tabla AYUDA de ui/modal.rs se reescribe entera en inglés MANTENIENDO la alineación por columnas y sin pasarse del ancho del modal (MODAL_WIDTH_HELP). Renómbrala HELP. Conserva la estructura de secciones y el comentario que explica por qué «Salir» va aparte y la última.",
-        "Los tests de tests/ui_modal.rs comprueban que la ayuda no se recorta: `contains(\"borrado\")`, `contains(\"permanente\")`, `contains(\"^c\")`, `contains(\"cualquier modo\")`, `contains(\"con una operación en curso\")` y `contains(\"Atajos\")`. Actualízalos al texto nuevo SIN aflojar lo que comprueban: siguen teniendo que verificar que la última línea entra en el cuadro.",
-        "En la vista previa, «Tamaño   »/«Modif.   »/«Permisos » son columnas alineadas a 9 caracteres: \"Size     \"/\"Modified \"/\"Perms    \" mantienen el ancho.",
-        "La pluralización de la cabecera de búsqueda (resultado/resultados) y de la barra de estado (marcado/marcados, cortado/cortados) cambia de reglas: en inglés \"marked\" y \"cut\" son invariables y solo \"item\"/\"items\" y \"result\"/\"results\" pluralizan.",
-        "NO toques src/app/**, src/fs/** ni src/main.rs.",
-        "Comentarios y doc-comments SIEMPRE en español."
+        "`fs::ops::create(dir, name) -> Result<PathBuf, OpError>`: un nombre que acaba en `/` crea carpeta; con separadores intermedios crea las carpetas que falten y luego el archivo. Rechaza el nombre vacío, el inválido y el destino existente, con los `OpError` que ya hay. Tests inline.",
+        "`a` abre `Modal::Input` titulado «New file» con el buffer vacío y `PendingAction::Create`. La creación pasa por `App::confirm`, como las otras cuatro operaciones: la invariante de que nada toca el disco sin diálogo aceptado no se toca.",
+        "`Tab` dentro de ese diálogo cicla las extensiones de `config::NEW_FILE_EXTENSIONS`: si el nombre ya termina en una, pasa a la siguiente; si no, añade la primera. El cursor queda antes del punto, igual que al renombrar. Solo aplica cuando la acción pendiente es `Create`: en el diálogo de renombrar, `Tab` sigue sin hacer nada.",
+        "Tras crear: relee el listado, deja el cursor sobre lo nuevo y avisa con un toast.",
+        "`terminal.rs`: rellena `detect`, `command_for` y `open_here`. La receta de Ghostty (AppleScript con la ruta como `item 1 of argv`, nunca interpolada) está en el spec §4.2, verificada en vivo. iTerm2 y Terminal.app por el mismo camino; `FM_TERMINAL` con `{}` manda sobre la detección.",
+        "`t` llama a `terminal::open_here(&self.cwd)` solo si `self.spawn_terminal`; el fallo se cuenta en un toast, nunca en un panic. Los tests apagan el flag por el mismo motivo que `open_files`: una suite no abre ventanas en el escritorio de quien la ejecuta.",
+        "`tests/terminal.rs`: la detección y la construcción del comando son puras y se testean de verdad —incluido que una ruta con comillas no se cuela en el AppleScript—. El `spawn` no se testea.",
+        "NO toques `src/ui/**` ni `src/app/mod.rs`: son de las tareas 8 y 10."
       ],
-      "verify": ["cargo test --test ui_modal", "cargo test --test ui_panes", "cargo test --test ui_statusbar", "cargo test ui::"]
+      "verify": ["cargo test --test operations", "cargo test --test terminal", "cargo test fs::ops"]
     },
     {
-      "id": 6,
-      "title": "Traducir la interfaz: errores de operación, formatos y --help",
+      "id": 10,
+      "title": "Vista previa de imágenes y SVG en la tercera columna",
       "wave": "C",
       "parallel": true,
-      "depends_on": [3],
+      "depends_on": [7],
       "commit": false,
-      "status": "done",
+      "status": "pending",
       "files": {
-        "modify": ["src/fs/ops.rs", "src/fs/format.rs", "src/fs/listing.rs", "src/main.rs"]
+        "create": ["src/ui/image.rs"],
+        "modify": ["src/ui/mod.rs", "src/ui/preview.rs", "src/main.rs"]
       },
-      "produces": "Los mensajes de OpError, las fechas relativas, las etiquetas de orden y el texto de --help, en inglés.",
+      "produces": "Poner el cursor sobre un PNG, JPEG, GIF, WebP, BMP o SVG lo muestra en la tercera columna.",
       "detalle": [
-        "Los `#[error(...)]` de OpError se leen en un toast o en el informe de fallos: son interfaz. Tradúcelos con el glossary.",
-        "También los dos `io::Error::other(...)` de `rename`, por el mismo motivo.",
-        "`format::modified`: hoy/ayer/hace N días → today/yesterday/N days ago. El formato largo ya usa `%d %b %Y`, que jiff da en inglés: no hay nada que cambiar ahí.",
-        "`SortKey::label`: nombre/peso/fecha/tipo → name/size/date/kind. Actualiza el doc-comment de la función, que cita los cuatro valores.",
-        "`help_text()` de main.rs y su test inline. Traducción propuesta: título \"fm — a terminal file manager\", secciones \"USAGE:\"/\"OPTIONS:\", \"fm [OPTIONS] [DIRECTORY]\", \"--icons     use Nerd Font icons instead of unicode glyphs\", \"-h, --help  show this help\" y el cierre \"Inside the app, \\\"?\\\" opens the full list of shortcuts.\"",
-        "Los mensajes de assert de los tests son diagnóstico para quien programa, no interfaz: se quedan en español.",
-        "NO toques src/app/** ni src/ui/**.",
-        "Comentarios y doc-comments SIEMPRE en español."
+        "`ui/image.rs`: cargar (crate `image`) y rasterizar SVG (crate `resvg`, sin soporte de texto). La receta de resvg está verificada: `usvg::Tree::from_data` → escala → `tiny_skia::Pixmap` → `RgbaImage::from_raw`.",
+        "`ui/preview.rs`: rama nueva en `compute` que reconoce las extensiones de imagen y, si el archivo pesa menos de `config::PREVIEW_IMAGE_MAX_BYTES`, devuelve `Preview::Image`. Por encima del tope se sigue enseñando el panel de metadatos de siempre.",
+        "Dibujado con `ratatui_image::Image` sobre el protocolo que eligió el `Picker`. En producción `Picker::from_query_stdio()` (Ghostty elige el protocolo de Kitty y se ven píxeles de verdad); si falla, medios bloques. `FM_IMAGE_PROTOCOL=halfblocks` fuerza el modo compatible.",
+        "`main.rs`: consultar el protocolo al arrancar y dejarlo en `App`. Si la consulta falla —no hay TTY, la terminal no contesta— se cae a medios bloques sin ruido.",
+        "Tests con `TestBackend` y el picker de medios bloques, que sí escribe en el búfer: verificado en un spike que la celda sale con símbolo `▀` y colores de fondo y frente. Cubre: un PNG se ve, un SVG se ve, un archivo enorme cae al panel de metadatos, y un archivo con extensión de imagen pero contenido roto no entra en pánico.",
+        "NO toques `src/app/**` ni `src/ui/modal.rs`: son de las tareas 8 y 9."
       ],
-      "verify": ["cargo test fs::", "cargo test --bin fm"]
+      "verify": ["cargo test ui::", "cargo test --test ui_panes"]
     },
     {
-      "id": 7,
-      "title": "Verificación final y documentación",
+      "id": 11,
+      "title": "End-to-end, documentación y cierre",
       "wave": "D",
       "parallel": false,
-      "depends_on": [4, 5, 6],
+      "depends_on": [8, 9, 10],
       "commit": true,
-      "status": "done",
-      "files": { "modify": ["README.md", "docs/context/README.md"] },
-      "produces": "Suite verde, clippy limpio, release compilable y la documentación al día con la estructura y los textos nuevos.",
+      "status": "pending",
+      "files": { "modify": ["README.md", "docs/context/README.md", "CLAUDE.md", "tasks.json"] },
+      "produces": "Suite verde, clippy limpio, binario de release ejercitado de verdad y documentación al día.",
       "detalle": [
-        "README.md sigue en español (documenta el proyecto, no es interfaz), pero la muestra de pantalla de la barra de estado y cualquier cita literal de un texto de la aplicación tienen que reflejar lo que ahora se ve en inglés.",
-        "docs/context/README.md: actualiza el mapa de archivos y la tabla de líneas por archivo, que es justo lo que la modularización acaba de cambiar.",
-        "Barre el árbol buscando texto visible en español que se le haya escapado a las tres tareas de la ola C.",
-        "Comprueba que no ha quedado ningún comentario traducido al inglés por error.",
-        "Hallazgos anotados por las olas anteriores, que se dejaron sin tocar a propósito para que aquellos commits fueran movimientos puros:",
-        "  (a) El comentario de bloque de src/app/editing.rs dice «Estas tres funciones son las únicas que lo mueven» y son CUATRO: insertar y borrar_atras también escriben en *cursor. Corrígelo.",
-        "  (b) Quedan comentarios de andamiaje del plan de construcción original, ya sin sentido: «TAREA 10:» sobre el mod tests de app/, y los «TAREA 2/3/5/11: aquí solo están las firmas» de fs/format.rs, fs/listing.rs, fs/entry.rs, ui/theme.rs y ui/statusbar.rs. Son falsos además de obsoletos —esos archivos hace tiempo que no son solo firmas—. Bórralos dejando el resto del doc-comment.",
-        "  (c) El enum Job lleva un enlace intra-doc a [`App::confirm`], que es privado y solo resuelve con --document-private-items. Es preexistente; déjalo salvo que sea trivial."
+        "`cargo test`, `cargo clippy --all-targets -- -D warnings` y `cargo build --release`.",
+        "End-to-end sobre un árbol de prueba real: crear un archivo con `a` y con extensión elegida con Tab, abrir una pestaña de terminal con `t` y comprobar que aparece en la carpeta correcta, previsualizar un PNG y un SVG, abrir la ayuda y verificar que ninguna línea se parte a los anchos habituales.",
+        "Barrer el árbol buscando español olvidado en el código: comentarios, nombres y mensajes de assert.",
+        "Barrer las citas cruzadas: comentarios que nombran funciones de otros archivos que la ola A ha renombrado.",
+        "README.md y docs/context/README.md se quedan en español, pero se actualizan: los atajos nuevos, la tabla de archivos y líneas, la regla de idioma invertida y las dos limitaciones aceptadas (decodificación en el hilo del bucle, SVG sin texto).",
+        "Dejar `tasks.json` con todas las tareas en `done`."
       ],
       "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
     }

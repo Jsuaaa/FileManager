@@ -1,119 +1,121 @@
-//! Los números que ajustan el comportamiento de la aplicación: tiempos,
-//! topes, márgenes y proporciones de la interfaz.
+//! The numbers that tune the application's behavior: timings, caps, margins
+//! and interface proportions.
 //!
-//! Están todos aquí y no repartidos por el código porque cada uno es una
-//! decisión, no un detalle de implementación: quien quiera cambiar cuánto
-//! dura un toast, cuántas rutas se puntúan o cómo se reparte el ancho de las
-//! tres columnas tiene un solo sitio donde mirar. El porqué de cada valor
-//! viaja con él, en su comentario.
+//! They all live here instead of scattered through the code because each one
+//! is a decision, not an implementation detail: whoever wants to change how
+//! long a toast lasts, how many paths get scored or how the width of the three
+//! columns is split has a single place to look. The why of each value travels
+//! with it, in its comment.
 //!
-//! Lo que NO vive aquí: la paleta (colores, iconos y los umbrales de peso que
-//! deciden de qué color se pinta cada tamaño), que es cosa de `ui::theme`.
+//! What does NOT live here: the palette (colors, icons and the size thresholds
+//! that decide what color each size is painted in), which belongs to
+//! `ui::theme`.
 
 use std::time::Duration;
 
-// --- Bucle de eventos -------------------------------------------------------
+// --- Event loop -------------------------------------------------------------
 
-/// Cada cuánto late el reloj de la aplicación. Es el ritmo de todo lo que se
-/// resuelve por tiempo y no por tecla: la animación del spinner, la caducidad
-/// de los toasts, el debounce de la vista previa y el freno de la
-/// re-puntuación de la búsqueda.
+/// How often the application's clock beats. It is the pace of everything that
+/// is settled by time and not by a key: the spinner animation, the expiry of
+/// toasts, the preview debounce and the throttle on search re-scoring.
 pub const TICK: Duration = Duration::from_millis(120);
 
-// --- Interfaz ---------------------------------------------------------------
+// --- Interface --------------------------------------------------------------
 
-/// Un toast dura unos cuatro segundos, y el tick va a 120 ms.
+/// A toast lasts about four seconds, and the tick runs at 120 ms.
 pub const TOAST_FRAMES: u16 = 33;
 
-/// Reparto horizontal de las tres columnas, en porcentaje del ancho total. La
-/// del padre es solo un recordatorio de dónde se está y se lleva lo mínimo; la
-/// central es la que se usa y manda; la vista previa se queda con el resto,
-/// que es lo que hace falta para leer un texto sin envolver cada línea.
+/// Horizontal split of the three columns, as a percentage of the total width.
+/// The parent one is just a reminder of where you are and takes the bare
+/// minimum; the middle one is the one that is used and rules; the preview
+/// takes whatever is left, which is what it takes to read a text without
+/// wrapping every line.
 pub const PANE_PARENT_PCT: u16 = 20;
 pub const PANE_CURRENT_PCT: u16 = 45;
 pub const PANE_PREVIEW_PCT: u16 = 35;
 
-/// Ancho de los diálogos que piden una decisión —confirmación, entrada de
-/// texto y borrado permanente—. Los tres comparten ancho a propósito: se
-/// encadenan unos con otros y el cuadro no debe cambiar de tamaño bajo los
-/// ojos del usuario mientras decide.
+/// Width of the dialogs that ask for a decision —confirmation, text input and
+/// permanent deletion—. The three share a width on purpose: they chain into
+/// one another and the box must not change size under the user's eyes while
+/// they are deciding.
 pub const MODAL_WIDTH_CONFIRM: u16 = 60;
 
-/// El de progreso es más estrecho: solo lleva la etiqueta del trabajo y la
-/// barra, y no hay nada largo que envolver.
+/// The progress one is narrower: it only carries the job label and the bar,
+/// and there is nothing long to wrap.
 pub const MODAL_WIDTH_PROGRESS: u16 = 50;
 
-/// El informe de fallos es el más ancho de todos: cada línea es una ruta
-/// seguida del error del sistema, y envolverlas las vuelve ilegibles.
+/// The failure report is the widest of them all: every line is a path
+/// followed by the system error, and wrapping them makes them unreadable.
 pub const MODAL_WIDTH_REPORT: u16 = 70;
 
-/// La tabla de atajos lleva las columnas alineadas a mano, así que el ancho
-/// del cuadro tiene que dar de sí para la fila más larga: si no, el borde la
-/// parte y la alineación deja de significar nada.
+/// The shortcut table has its columns aligned by hand, so the width of the
+/// box has to stretch far enough for the longest row: otherwise the border
+/// splits it and the alignment stops meaning anything.
 pub const MODAL_WIDTH_HELP: u16 = 66;
 
-/// Celdas de la barra de progreso. El porcentaje se reparte sobre ellas, de
-/// modo que cada celda vale un 2,5 %.
+/// Cells of the progress bar. The percentage is spread over them, so that
+/// each cell is worth 2.5 %.
 pub const PROGRESS_BAR_CELLS: usize = 40;
 
-/// Cuántos nombres se enumeran en el cuerpo de un diálogo de confirmación.
-/// Más allá de esto el diálogo no cabría en la pantalla y el usuario acabaría
-/// confirmando algo cuyo final no puede leer; el resto se resume en una línea.
+/// How many names are listed in the body of a confirmation dialog. Beyond
+/// this the dialog would not fit on screen and the user would end up
+/// confirming something whose end they cannot read; the rest is summarized in
+/// a single line.
 pub const DIALOG_LIST_MAX: usize = 12;
 
-// --- Vista previa -----------------------------------------------------------
+// --- Preview ----------------------------------------------------------------
 
-/// Tiempo sin que se pida una nueva vista previa antes de calcularla de
-/// verdad. Mantener pulsada `j` genera un evento de tecla por cada fila que
-/// cruza el cursor; sin este margen, cada una leería un archivo del disco
-/// para mostrar un fotograma que nadie llega a ver.
+/// Time without a new preview being requested before actually computing it.
+/// Holding `j` down generates a key event for every row the cursor crosses;
+/// without this margin, each one would read a file from disk to show a frame
+/// nobody ever gets to see.
 pub const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
 
-/// Cuántos bytes se leen para decidir si un archivo es texto o binario. No
-/// hace falta leer más: si el arranque no es texto válido, el resto tampoco
-/// se va a mostrar.
+/// How many bytes are read to decide whether a file is text or binary. There
+/// is no need to read more: if the beginning is not valid text, the rest is
+/// not going to be shown either.
 pub const PREVIEW_SNIFF: usize = 8 * 1024;
 
-// --- Búsqueda ---------------------------------------------------------------
+// --- Search -----------------------------------------------------------------
 
-/// Cuántas rutas como mucho recoge un recorrido recursivo antes de pararse.
+/// How many paths at most a recursive walk collects before stopping.
 pub const SEARCH_PATH_LIMIT: usize = 200_000;
 
-/// Cuántas rutas de una búsqueda recursiva se puntúan y se muestran. Ordenar
-/// doscientas mil en cada pulsación sería trabajo tirado: nadie mira más allá
-/// de las primeras.
+/// How many paths of a recursive search get scored and shown. Sorting two
+/// hundred thousand of them on every keystroke would be wasted work: nobody
+/// looks past the first few.
 pub const SEARCH_RANK_LIMIT: usize = 500;
 
-/// Freno mínimo entre dos re-puntuaciones de lo que va recogiendo una
-/// búsqueda recursiva. Un recorrido de 200 000 rutas entrega unos 98 lotes, y
-/// puntuar de nuevo lo acumulado tras cada uno —una `String` y una puntuación
-/// difusa por ruta, sobre un vector que no para de crecer— son millones de
-/// puntuaciones en el hilo del bucle: se gastaba en el ranker justo la
-/// fluidez que el recorrido en segundo plano compra.
+/// Minimum throttle between two re-scorings of whatever a recursive search is
+/// collecting. A walk over 200,000 paths delivers about 98 batches, and
+/// scoring the accumulated result again after each one —a `String` and a fuzzy
+/// score per path, over a vector that keeps growing— means millions of scores
+/// on the loop thread: the ranker was burning exactly the smoothness that the
+/// background walk buys.
 pub const RANK_THROTTLE: Duration = Duration::from_millis(120);
 
-/// …y como una pasada sobre 200 000 rutas puede costar bastante más que el
-/// freno mínimo, el freno de verdad es proporcional a lo que costó la última:
-/// así el ranker nunca se queda con más de una fracción del tiempo del bucle,
-/// por grande que sea el árbol. En un árbol pequeño la pasada no se nota y
-/// manda `RANK_THROTTLE`.
+/// …and since one pass over 200,000 paths can cost a good deal more than the
+/// minimum throttle, the real throttle is proportional to what the last pass
+/// cost: that way the ranker never keeps more than a fraction of the loop's
+/// time, however big the tree is. On a small tree the pass goes unnoticed and
+/// `RANK_THROTTLE` rules.
 pub const RANK_DUTY: u32 = 4;
 
-// --- Operaciones de archivo -------------------------------------------------
+// --- File operations --------------------------------------------------------
 
-/// Cada cuánto puede el hilo de una operación mandar un aviso de progreso.
-/// Copiar un árbol de miles de archivos reportaría uno por archivo y llenaría
-/// el canal de avisos que nadie llega a dibujar.
+/// How often the thread of an operation may send a progress notice. Copying a
+/// tree of thousands of files would report one per file and would flood the
+/// channel with notices nobody ever gets to draw.
 pub const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 
-// --- Pesos de las carpetas --------------------------------------------------
+// --- Folder sizes -----------------------------------------------------------
 
-/// Cuántos hilos calculan pesos de carpeta a la vez. El paralelismo es entre
-/// trabajos, no dentro de uno: cada hilo recorre su carpeta secuencialmente,
-/// y que el grupo sea pequeño es lo que evita saturar un disco externo con
-/// E/S aleatoria.
+/// How many threads compute folder sizes at once. The parallelism is between
+/// jobs, not inside one: each thread walks its folder sequentially, and
+/// keeping the pool small is what avoids swamping an external disk with
+/// random I/O.
 pub const SIZE_WORKERS: usize = 4;
 
-/// Filas de más allá del viewport cuyo peso se pide por adelantado, para que
-/// desplazarse una fila no deje un hueco sin calcular.
+/// Rows beyond the viewport whose size is requested ahead of time, so that
+/// scrolling by one row does not leave an uncomputed gap.
 pub const SIZE_MARGIN: usize = 10;

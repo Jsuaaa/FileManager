@@ -1,14 +1,14 @@
-//! Edición del buffer de texto de un modal de entrada: escribir, borrar y
-//! mover el cursor.
+//! Editing the text buffer of an input modal: typing, deleting and moving the
+//! cursor.
 
-// `cursor` es un índice de BYTES dentro del buffer, y el modal parte el texto
-// por ahí para dibujarlo: si cayera en medio de un carácter multibyte,
-// `split_at` entraría en pánico y se llevaría por delante la terminal. Las
-// cuatro funciones de este archivo son las únicas que lo mueven —`insertar` y
-// `borrar_atras` también escriben en `*cursor`, no solo las dos de mover—, y
-// siempre por caracteres enteros.
+// `cursor` is a BYTE index into the buffer, and the modal splits the text
+// there to draw it: if it fell in the middle of a multibyte character,
+// `split_at` would panic and take the terminal down with it. The four
+// functions in this file are the only ones that move it —`insert` and
+// `delete_back` write to `*cursor` too, not just the two that move it—, and
+// they always do so by whole characters.
 
-pub(super) fn insertar(buffer: &mut String, cursor: &mut usize, c: char) {
+pub(super) fn insert(buffer: &mut String, cursor: &mut usize, c: char) {
     let i = (*cursor).min(buffer.len());
     if !buffer.is_char_boundary(i) {
         return;
@@ -17,18 +17,18 @@ pub(super) fn insertar(buffer: &mut String, cursor: &mut usize, c: char) {
     *cursor = i + c.len_utf8();
 }
 
-pub(super) fn borrar_atras(buffer: &mut String, cursor: &mut usize) {
+pub(super) fn delete_back(buffer: &mut String, cursor: &mut usize) {
     let i = (*cursor).min(buffer.len());
     if !buffer.is_char_boundary(i) {
         return;
     }
-    let Some(anterior) = buffer[..i].chars().next_back() else { return };
-    let inicio = i - anterior.len_utf8();
-    buffer.remove(inicio);
-    *cursor = inicio;
+    let Some(previous) = buffer[..i].chars().next_back() else { return };
+    let start = i - previous.len_utf8();
+    buffer.remove(start);
+    *cursor = start;
 }
 
-pub(super) fn mover_izquierda(buffer: &str, cursor: &mut usize) {
+pub(super) fn move_left(buffer: &str, cursor: &mut usize) {
     let i = (*cursor).min(buffer.len());
     if !buffer.is_char_boundary(i) {
         return;
@@ -38,7 +38,7 @@ pub(super) fn mover_izquierda(buffer: &str, cursor: &mut usize) {
     }
 }
 
-pub(super) fn mover_derecha(buffer: &str, cursor: &mut usize) {
+pub(super) fn move_right(buffer: &str, cursor: &mut usize) {
     let i = (*cursor).min(buffer.len());
     if !buffer.is_char_boundary(i) {
         return;

@@ -1,9 +1,9 @@
-// --- Búsqueda ---------------------------------------------------------------
+// --- Search -----------------------------------------------------------------
 //
-// Un solo atajo, `/`; lo que se escribe decide el alcance. Sin `*` se
-// filtra la carpeta actual en memoria; con `*` delante se recorre el
-// subárbol entero, y ese recorrido se hace UNA sola vez por sesión: las
-// teclas siguientes solo vuelven a puntuar lo ya recogido.
+// A single shortcut, `/`; what gets typed decides the scope. Without `*` the
+// current folder is filtered in memory; with a leading `*` the whole subtree
+// is walked, and that walk is done ONCE per session: the keys that follow
+// only score again what has already been collected.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -17,8 +17,8 @@ use crate::fs::search::{self, Query, RecursiveSearch};
 use super::App;
 use super::state::{Flow, Mode, SearchResults};
 
-// Las teclas del buscador, el filtro local y el recorrido recursivo con su
-// re-puntuación.
+// The keys of the search bar, the local filter and the recursive walk with
+// its rescoring.
 impl App {
     pub(super) fn on_key_search(&mut self, k: KeyEvent) -> Flow {
         match k.code {
@@ -32,7 +32,7 @@ impl App {
             }
             KeyCode::Down => self.move_search_cursor(1),
             KeyCode::Up => self.move_search_cursor(-1),
-            // Las letras se escriben; Ctrl y Alt quedan libres para atajos.
+            // Letters get typed; Ctrl and Alt stay free for shortcuts.
             KeyCode::Char(c)
                 if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
@@ -53,40 +53,41 @@ impl App {
             results: SearchResults::default(),
             cursor: 0,
         };
-        // Sesión nueva: el freno del ranker no debe arrastrar lo que costó la
-        // búsqueda anterior ni cuándo terminó.
+        // New session: the ranker's throttle must not drag along what the
+        // previous search cost nor when it finished.
         self.rank_pending = false;
         self.last_rank = None;
         self.rank_cost = Duration::ZERO;
     }
 
-    /// Recalcula lo que se ve tras cada cambio de la consulta.
+    /// Recomputes what is on screen after every change of the query.
     fn refresh_search(&mut self) {
-        let mut recursiva = false;
+        let mut recursive = false;
         {
             let Mode::Search { query, results, cursor } = &mut self.mode else { return };
             *cursor = 0;
             if query.is_recursive() {
-                recursiva = true;
+                recursive = true;
             } else {
                 self.filtered = search::filter_local(&self.entries, query.pattern());
                 self.cursor = 0;
-                // Volver al alcance local invalida lo recogido: el recorrido
-                // que lo llenaba se corta aquí y lo dejaría a medias. `Drop`
-                // levanta la bandera de cancelación: nada de dejar un
-                // recorrido girando un disco externo que ya no le importa a
-                // nadie.
+                // Going back to the local scope invalidates what was
+                // collected: the walk that was filling it is cut off here and
+                // would leave it half done. `Drop` raises the cancellation
+                // flag: no leaving a walk spinning an external disk that
+                // nobody cares about any more.
                 *results = SearchResults::default();
             }
         }
-        if recursiva {
-            // En memoria y nada más: `results.paths` ya está recogido. Y esta
-            // sí se puntúa en el acto, sin esperar al `Tick`: el freno es para
-            // el goteo de lotes del recorrido, que no lo pide nadie; una tecla
-            // es una consulta nueva que el usuario está mirando.
+        if recursive {
+            // In memory and nothing else: `results.paths` is already
+            // collected. And this one is scored on the spot, without waiting
+            // for the `Tick`: the throttle is for the drip of batches from the
+            // walk, which nobody asked for; a key is a new query that the user
+            // is looking at.
             self.rerank_now();
-            // La regla que sostiene toda la búsqueda recursiva: si el
-            // recorrido ya está en marcha, escribir no vuelve a tocar el disco.
+            // The rule that holds the whole recursive search up: if the walk
+            // is already under way, typing does not touch the disk again.
             if self.search.is_none() {
                 self.search = Some(RecursiveSearch::start_with_limit(
                     self.cwd.clone(),
@@ -102,13 +103,13 @@ impl App {
         self.request_visible_sizes();
     }
 
-    /// Vuelve a puntuar contra la consulta actual todo lo que lleva recogido
-    /// el recorrido recursivo. Es la pasada cara —una `String` y una
-    /// puntuación difusa por ruta—, así que quien la llama decide cuándo toca:
-    /// una tecla la pide en el acto, y el goteo de lotes pasa por el freno de
-    /// `on_event(Tick)`.
+    /// Scores again, against the current query, everything the recursive walk
+    /// has collected so far. It is the expensive pass —one `String` and one
+    /// fuzzy score per path—, so whoever calls it decides when it is due: a
+    /// key asks for it on the spot, and the drip of batches goes through the
+    /// throttle in `on_event(Tick)`.
     pub(super) fn rerank_now(&mut self) {
-        let arranque = Instant::now();
+        let start = Instant::now();
         if let Mode::Search { query, results, cursor } = &mut self.mode
             && query.is_recursive()
         {
@@ -117,103 +118,107 @@ impl App {
             *cursor = (*cursor).min(results.ranked.len().saturating_sub(1));
         }
         self.rank_pending = false;
-        self.rank_cost = arranque.elapsed();
+        self.rank_cost = start.elapsed();
         self.last_rank = Some(Instant::now());
     }
 
-    /// `Enter`: el filtro local se queda puesto y la consulta se memoriza para
-    /// `n` / `N`; un resultado recursivo lleva a su carpeta contenedora.
+    /// `Enter`: the local filter stays on and the query is memorized for
+    /// `n` / `N`; a recursive result leads to its containing folder.
     fn accept_search(&mut self) {
-        // El `Enter` puede llegar antes de que el `Tick` resuelva una
-        // re-puntuación pendiente, y lo que se abre tiene que ser lo que elige
-        // la consulta de ahora, no lo que quedó puntuado del lote anterior.
+        // The `Enter` can arrive before the `Tick` resolves a pending
+        // rescoring, and what gets opened has to be what the query of right
+        // now picks, not what was left scored from the previous batch.
         if self.rank_pending {
             self.rerank_now();
         }
         let Mode::Search { query, results, cursor } = &self.mode else { return };
-        let recursiva = query.is_recursive();
-        let patron = query.pattern().to_string();
-        let elegido = if recursiva { results.ranked.get(*cursor).cloned() } else { None };
+        let recursive = query.is_recursive();
+        let pattern = query.pattern().to_string();
+        let chosen = if recursive { results.ranked.get(*cursor).cloned() } else { None };
 
         self.mode = Mode::Normal;
         self.search = None;
         self.search_backup = None;
 
-        if !recursiva {
-            // El filtro sobrevive hasta que se cambie de carpeta.
-            self.last_query = (!patron.is_empty()).then_some(patron);
+        if !recursive {
+            // The filter survives until the folder is changed.
+            self.last_query = (!pattern.is_empty()).then_some(pattern);
             return;
         }
-        if let Some(destino) = elegido
-            && let Some(padre) = destino.parent()
+        if let Some(target) = chosen
+            && let Some(parent) = target.parent()
         {
-            self.goto(padre.to_path_buf());
-            if self.select_path(&destino) {
+            self.goto(parent.to_path_buf());
+            if self.select_path(&target) {
                 self.update_preview();
                 self.request_visible_sizes();
             }
         }
     }
 
-    /// `Esc`: se cancela el recorrido y la columna central vuelve a como estaba.
+    /// `Esc`: the walk is cancelled and the middle column goes back to how it
+    /// was.
     fn cancel_search(&mut self) {
         self.mode = Mode::Normal;
         self.search = None;
-        // No queda nada que puntuar: los resultados se van con el modo.
+        // There is nothing left to score: the results go away with the mode.
         self.rank_pending = false;
         self.restore_listing();
         self.update_preview();
         self.request_visible_sizes();
     }
 
-    /// Deshace el filtro de la búsqueda a partir de la instantánea de paths.
+    /// Undoes the search filter from the snapshot of paths.
     fn restore_listing(&mut self) {
-        let Some((visibles, seleccionado)) = self.search_backup.take() else { return };
-        let indice: HashMap<&Path, usize> =
+        let Some((visible, selected)) = self.search_backup.take() else { return };
+        let index: HashMap<&Path, usize> =
             self.entries.iter().enumerate().map(|(i, e)| (e.path.as_path(), i)).collect();
-        // Lo que ya no exista se cae solo; el resto conserva su orden.
-        self.filtered = visibles.iter().filter_map(|p| indice.get(p.as_path()).copied()).collect();
+        // Whatever no longer exists drops out on its own; the rest keeps its
+        // order.
+        self.filtered = visible.iter().filter_map(|p| index.get(p.as_path()).copied()).collect();
         self.cursor = 0;
-        if let Some(p) = seleccionado {
+        if let Some(p) = selected {
             self.select_path(&p);
         }
         self.clamp_cursor();
     }
 
-    /// En búsqueda recursiva el cursor recorre los resultados; en la local, la
-    /// propia columna, que ya está filtrada.
+    /// In a recursive search the cursor walks the results; in the local one,
+    /// the column itself, which is already filtered.
     fn move_search_cursor(&mut self, delta: isize) {
         if !matches!(&self.mode, Mode::Search { query, .. } if query.is_recursive()) {
-            // `move_cursor` pasa por `set_cursor`, que ya pide la vista
-            // previa: en modo local el cursor ES el de la columna normal.
+            // `move_cursor` goes through `set_cursor`, which already requests
+            // the preview: in local mode the cursor IS the one of the normal
+            // column.
             self.move_cursor(delta);
             return;
         }
         if let Mode::Search { results, cursor, .. } = &mut self.mode {
-            let ultimo = results.ranked.len().saturating_sub(1) as isize;
-            *cursor = (*cursor as isize).saturating_add(delta).clamp(0, ultimo) as usize;
+            let last = results.ranked.len().saturating_sub(1) as isize;
+            *cursor = (*cursor as isize).saturating_add(delta).clamp(0, last) as usize;
         }
-        // El cursor de un resultado recursivo vive aparte del normal, así que
-        // nadie más pide la vista previa por él: sin esto se quedaba
-        // congelada en el primer resultado por mucho que se bajara la lista.
+        // The cursor of a recursive result lives apart from the normal one, so
+        // nobody else requests the preview on its behalf: without this it
+        // stayed frozen on the first result no matter how far down the list
+        // one went.
         self.update_preview();
     }
 
-    /// `n` / `N`: la siguiente o anterior coincidencia de la última consulta
-    /// aceptada, sin reabrir el buscador. Se recorre la columna en su orden
-    /// visible —«siguiente» es la fila de abajo, no la de mejor puntuación— y
-    /// se da la vuelta al llegar al extremo.
+    /// `n` / `N`: the next or previous match of the last accepted query,
+    /// without reopening the search bar. The column is walked in its visible
+    /// order —"next" is the row below, not the best-scoring one— and it wraps
+    /// around on reaching either end.
     pub(super) fn jump_match(&mut self, delta: isize) {
-        let Some(consulta) = self.last_query.clone() else { return };
-        if consulta.is_empty() || self.filtered.is_empty() {
+        let Some(query) = self.last_query.clone() else { return };
+        if query.is_empty() || self.filtered.is_empty() {
             return;
         }
-        let coincidencias: HashSet<usize> =
-            search::filter_local(&self.entries, &consulta).into_iter().collect();
+        let matches: HashSet<usize> =
+            search::filter_local(&self.entries, &query).into_iter().collect();
         let total = self.filtered.len() as isize;
-        for salto in 1..=total {
-            let i = (self.cursor as isize + delta * salto).rem_euclid(total) as usize;
-            if self.filtered.get(i).is_some_and(|e| coincidencias.contains(e)) {
+        for step in 1..=total {
+            let i = (self.cursor as isize + delta * step).rem_euclid(total) as usize;
+            if self.filtered.get(i).is_some_and(|e| matches.contains(e)) {
                 self.set_cursor(i);
                 return;
             }

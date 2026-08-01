@@ -1,5 +1,5 @@
-//! Arranque de la terminal y bucle de eventos. Todo lo demás vive en la
-//! librería `fm` (`src/lib.rs`), que es lo que testea `tests/`.
+//! Terminal start-up and event loop. Everything else lives in the `fm`
+//! library (`src/lib.rs`), which is what `tests/` exercises.
 use std::panic;
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ use fm::app::{App, Flow};
 use fm::event::Events;
 use fm::ui;
 
-/// Restaura la terminal pase lo que pase. Sin esto, un panic deja la shell inutilizable.
+/// Restores the terminal no matter what. Without this, a panic leaves the shell unusable.
 struct TerminalGuard;
 
 impl Drop for TerminalGuard {
@@ -20,16 +20,16 @@ impl Drop for TerminalGuard {
 }
 
 fn main() -> Result<()> {
-    // `--help` / `-h` termina aquí, antes de tocar la terminal: ni guard ni
-    // hook de panic hacen falta para imprimir dos líneas y salir con 0.
+    // `--help` / `-h` ends here, before touching the terminal: neither the
+    // guard nor the panic hook are needed to print two lines and exit with 0.
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!("{}", help_text());
         return Ok(());
     }
 
     let icons = std::env::args().any(|a| a == "--icons");
-    // `skip(1)` deja fuera el nombre del propio binario, que si no sería
-    // siempre el primer argumento «que no empieza por --».
+    // `skip(1)` leaves out the name of the binary itself, which would
+    // otherwise always be the first argument "that does not start with --".
     let start = std::env::args()
         .skip(1)
         .find(|a| !a.starts_with("--"))
@@ -37,8 +37,8 @@ fn main() -> Result<()> {
         .filter(|p| p.is_dir())
         .unwrap_or(std::env::current_dir()?);
 
-    // El hook corre ANTES de desenrollar, así que primero devolvemos la terminal
-    // a su estado normal y solo después dejamos que el panic se imprima.
+    // The hook runs BEFORE unwinding, so we first put the terminal back into
+    // its normal state and only then let the panic print itself.
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         ratatui::restore();
@@ -59,8 +59,8 @@ fn run(mut terminal: DefaultTerminal, start: PathBuf, icons: bool) -> Result<()>
     loop {
         terminal.draw(|frame| ui::render(frame, &mut app))?;
 
-        // Bloquea hasta el primer evento y luego drena la ráfaga, para no
-        // redibujar una vez por cada tecla o por cada mensaje de los workers.
+        // Blocks until the first event and then drains the burst, so as not to
+        // redraw once per key or per message from the workers.
         let mut flow = app.on_event(events.next()?);
         while let Some(ev) = events.try_next() {
             if matches!(app.on_event(ev), Flow::Quit) {
@@ -73,8 +73,8 @@ fn run(mut terminal: DefaultTerminal, start: PathBuf, icons: bool) -> Result<()>
     }
 }
 
-/// El texto de `--help` / `-h`, aparte de `main` para poder comprobarlo sin
-/// tener que capturar stdout.
+/// The text of `--help` / `-h`, kept apart from `main` so it can be checked
+/// without having to capture stdout.
 fn help_text() -> &'static str {
     "\
 fm — a terminal file manager
@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn la_ayuda_documenta_el_uso_y_las_dos_opciones() {
+    fn the_help_documents_the_usage_and_both_options() {
         let t = help_text();
         assert!(t.starts_with("fm — a terminal file manager"));
         assert!(t.contains("USAGE:"));

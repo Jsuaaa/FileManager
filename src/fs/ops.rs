@@ -1,4 +1,4 @@
-//! Operaciones sobre archivos: renombrar, mover, papelera y borrado.
+//! File operations: rename, move, trash and delete.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 pub enum OpError {
     #[error("\"{0}\" already exists")]
     AlreadyExists(PathBuf),
-    /// Los dos nombres son enlaces duros al mismo inodo. Se guardan los
-    /// nombres y no las rutas completas porque un renombrado ocurre siempre
-    /// dentro de la misma carpeta: el directorio, repetido dos veces, solo
-    /// alargaría un aviso que se lee en una línea de la barra de estado.
+    /// The two names are hard links to the same inode. The names are stored
+    /// instead of the full paths because a rename always happens inside the
+    /// same folder: the directory, repeated twice, would only lengthen a
+    /// message that is read on a single line of the status bar.
     #[error("\"{from}\" and \"{to}\" are the same file: both names point to the same content")]
     SameFile { from: String, to: String },
     #[error("cannot move a folder into itself")]
@@ -29,12 +29,12 @@ pub enum OpError {
         "could not copy to \"{destination}\": {cause}; a half-finished copy is left in the destination and could not be removed ({cleanup}); the original is intact"
     )]
     PartialCopyLeft { destination: PathBuf, cause: String, cleanup: String },
-    /// El desenlace más confuso de un movimiento entre volúmenes: la copia
-    /// terminó entera y lo que falló fue borrar el original. El resultado no
-    /// es un movimiento ni es un fallo: es una copia, y hay que decirlo,
-    /// porque de un error de `unlink` a secas nadie deduce si su archivo se
-    /// movió, se copió o se perdió. (El campo no se llama `source`: thiserror
-    /// reserva ese nombre para la causa encadenada del error.)
+    /// The most confusing outcome of a move across volumes: the copy finished
+    /// in full and what failed was removing the original. The result is neither
+    /// a move nor a failure: it is a copy, and that has to be said, because
+    /// from a bare `unlink` error nobody can work out whether their file was
+    /// moved, copied or lost. (The field is not named `source`: thiserror
+    /// reserves that name for the error's chained cause.)
     #[error(
         "\"{origin}\" was copied to \"{destination}\" in full, but the original could not be removed ({cause}): nothing has been lost, there is a complete copy in each place"
     )]
@@ -49,8 +49,8 @@ pub struct OpOutcome {
     pub error: Option<String>,
 }
 
-/// Acumulador de progreso. Existe para que copiar un árbol pueda reportar
-/// bytes sin que cada nivel de recursión tenga que capturar closures anidadas.
+/// Progress accumulator. It exists so that copying a tree can report bytes
+/// without every level of the recursion having to capture nested closures.
 pub struct Progress<'a> {
     pub done: u64,
     pub total: u64,
@@ -76,19 +76,19 @@ pub fn validate_name(name: &str) -> Result<(), OpError> {
     Ok(())
 }
 
-/// ¿Hay una entrada con este nombre en el directorio? `Path::exists` sigue los
-/// enlaces simbólicos, así que uno roto —que ocupa su nombre igual que
-/// cualquier otra entrada, y que `fm` lista— le parecería inexistente.
+/// Is there an entry with this name in the directory? `Path::exists` follows
+/// symlinks, so a broken one —which takes up its name just like any other
+/// entry, and which `fm` does list— would look non-existent to it.
 fn entry_exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-/// ¿Las dos rutas nombran el mismo archivo del disco? En un volumen insensible
-/// a mayúsculas «foo.txt» y «FOO.txt» son la misma entrada; en uno sensible
-/// —APFS y HFS+ también se formatean así— son dos archivos distintos. El
-/// dispositivo y el inodo contestan a eso sin tener que adivinar cómo se
-/// comporta el sistema de archivos. Se miran los enlaces simbólicos sin
-/// seguirlos: un enlace y aquello a lo que apunta son dos entradas distintas.
+/// Do the two paths name the same file on disk? On a case-insensitive volume
+/// "foo.txt" and "FOO.txt" are the same entry; on a case-sensitive one —APFS
+/// and HFS+ can be formatted that way too— they are two different files. The
+/// device and the inode answer that without having to guess how the file
+/// system behaves. Symlinks are looked at without following them: a link and
+/// what it points to are two different entries.
 fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(a)
@@ -97,18 +97,18 @@ fn same_file(a: &Path, b: &Path) -> bool {
         .is_some_and(|(x, y)| x.dev() == y.dev() && x.ino() == y.ino())
 }
 
-/// ¿Son estos dos nombres el mismo salvo por la capitalización? Se compara en
-/// minúsculas y no con `eq_ignore_ascii_case` porque los nombres de archivo no
-/// son ASCII: «RESUMÉ.txt» y «resumé.txt» también difieren solo en el caso.
+/// Are these two names the same except for capitalization? The comparison is
+/// done in lowercase and not with `eq_ignore_ascii_case` because file names are
+/// not ASCII: "RESUMÉ.txt" and "resumé.txt" also differ only in case.
 fn differs_only_in_case(a: &str, b: &str) -> bool {
     a != b && a.to_lowercase() == b.to_lowercase()
 }
 
-/// Nombre libre para el paso intermedio del renombrado en dos pasos. No empieza
-/// por punto a propósito: si el proceso muere entre los dos renames el archivo
-/// se queda con este nombre, y uno oculto daría la impresión de haberse
-/// perdido. Se busca uno que esté libre porque los PID se reutilizan y
-/// renombrar sobre el temporal de una ejecución anterior lo destruiría.
+/// A free name for the intermediate step of the two-step rename. It
+/// deliberately does not start with a dot: if the process dies between the two
+/// renames the file is left under this name, and a hidden one would give the
+/// impression that it had been lost. A free one is looked for because PIDs get
+/// reused and renaming over the temporary of an earlier run would destroy it.
 fn free_temp_name(parent: &Path) -> Option<PathBuf> {
     let pid = std::process::id();
     (0..100).map(|n| parent.join(format!("fm-rename-{pid}-{n}"))).find(|c| !entry_exists(c))
@@ -127,32 +127,32 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, OpError> {
         return Ok(to);
     }
 
-    // La pregunta no es si los dos nombres solo se diferencian en la
-    // capitalización, sino si el destino es este mismo archivo con otro
-    // nombre. En un volumen insensible lo es, y ahí `entry_exists(&to)` daría
-    // un falso positivo; en uno sensible «foo.txt» y «FOO.txt» son dos
-    // archivos y la colisión es de verdad, así que saltarse la comprobación
-    // borraría el segundo sin dejar rastro ni en la Papelera.
+    // The question is not whether the two names differ only in capitalization,
+    // but whether the destination is this very file under another name. On a
+    // case-insensitive volume it is, and there `entry_exists(&to)` would give a
+    // false positive; on a case-sensitive one "foo.txt" and "FOO.txt" are two
+    // files and the collision is real, so skipping the check would erase the
+    // second one without leaving a trace, not even in the Trash.
     let same = same_file(&to, from);
     if entry_exists(&to) && !same {
         return Err(OpError::AlreadyExists(to));
     }
 
-    // Que el destino sea este mismo inodo tiene dos causas muy distintas. Si
-    // los nombres solo se diferencian en la capitalización, es el volumen
-    // insensible el que los confunde y el renombrado en dos pasos de abajo es
-    // exactamente lo que hace falta. Si se diferencian en algo más, son dos
-    // enlaces duros: ahí POSIX define `rename` como un no-op con éxito —el
-    // segundo paso no haría nada y el temporal se quedaría en la carpeta con
-    // un nombre que nadie pidió—, y además no hay ningún renombrado que
-    // hacer, porque el archivo ya se llama así. `mv` contesta lo mismo.
+    // The destination being this very inode has two very different causes. If
+    // the names differ only in capitalization, it is the case-insensitive
+    // volume that conflates them and the two-step rename below is exactly what
+    // is needed. If they differ in anything more, they are two hard links:
+    // there POSIX defines `rename` as a successful no-op —the second step would
+    // do nothing and the temporary would be left in the folder under a name
+    // nobody asked for—, and besides there is no rename left to do, because the
+    // file is already called that. `mv` answers the same.
     if same && !differs_only_in_case(&old_name, new_name) {
         return Err(OpError::SameFile { from: old_name, to: new_name.to_string() });
     }
 
     if same {
-        // El sistema los considera el mismo archivo, así que el rename directo
-        // sería un no-op silencioso: hay que pasar por un nombre temporal.
+        // The system considers them the same file, so the direct rename would
+        // be a silent no-op: it has to go through a temporary name.
         let Some(tmp) = free_temp_name(parent) else {
             return Err(OpError::Io(std::io::Error::other(
                 "no free temporary name left for renaming",
@@ -160,8 +160,8 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, OpError> {
         };
         std::fs::rename(from, &tmp)?;
         if let Err(e) = std::fs::rename(&tmp, &to) {
-            // El primer paso ya está hecho: o se deshace, o hay que decir
-            // dónde ha quedado el archivo en lugar de darlo por perdido.
+            // The first step is already done: either it gets undone, or we have
+            // to say where the file ended up instead of writing it off as lost.
             if std::fs::rename(&tmp, from).is_ok() {
                 return Err(e.into());
             }
@@ -209,7 +209,7 @@ pub fn copy_tree(src: &Path, dst: &Path, p: &mut Progress) -> Result<(), OpError
             let e = e?;
             copy_tree(&e.path(), &dst.join(e.file_name()), p)?;
         }
-        // En exFAT esto puede no aplicar nada; no es un error.
+        // On exFAT this may apply nothing at all; that is not an error.
         let _ = std::fs::set_permissions(dst, md.permissions());
         return Ok(());
     }
@@ -219,15 +219,16 @@ pub fn copy_tree(src: &Path, dst: &Path, p: &mut Progress) -> Result<(), OpError
     Ok(())
 }
 
-/// Quita del destino lo que la copia dejó a medias y cuenta en el error qué ha
-/// sido de ello. Un árbol incompleto que nadie menciona es peor que el fallo:
-/// tiene el nombre y la pinta del bueno, hasta pesa lo que parece razonable, y
-/// el usuario puede borrar el original creyendo que el movimiento salió bien.
-/// Solo se llama sobre un destino que no existía antes de copiar, así que todo
-/// lo que haya ahí lo ha escrito esta operación.
+/// Removes from the destination whatever the copy left half-finished and tells
+/// in the error what became of it. An incomplete tree that nobody mentions is
+/// worse than the failure: it has the name and the look of the good one, it
+/// even weighs something that seems reasonable, and the user may delete the
+/// original believing the move went well. It is only called on a destination
+/// that did not exist before copying, so everything sitting there was written
+/// by this operation.
 fn discard_partial_copy(dst: &Path, cause: OpError) -> OpError {
     let Ok(md) = std::fs::symlink_metadata(dst) else {
-        // No llegó a escribirse nada: no hay nada que contar.
+        // Nothing ever got written: there is nothing to report.
         return cause;
     };
     let removed = if md.is_dir() {
@@ -254,9 +255,9 @@ fn move_one(src: &Path, dest_dir: &Path, p: &mut Progress) -> Result<(), OpError
         return Err(OpError::NotFound(src.to_path_buf()));
     }
     if src.parent() == Some(dest_dir) {
-        // La interfaz corta este caso antes de llegar aquí, pero esta capa no
-        // puede dar por bueno un movimiento que no ha movido nada: el resumen
-        // diría «3 moved» sin que se haya tocado ninguno.
+        // The interface cuts this case off before it gets here, but this layer
+        // cannot pass off as good a move that has moved nothing: the summary
+        // would say "3 moved" without a single one having been touched.
         return Err(OpError::AlreadyInDestination(src.to_path_buf()));
     }
     if src.is_dir() && is_descendant(dest_dir, src) {
@@ -269,21 +270,21 @@ fn move_one(src: &Path, dest_dir: &Path, p: &mut Progress) -> Result<(), OpError
 
     match std::fs::rename(src, &dst) {
         Ok(()) => Ok(()),
-        // T9 → disco interno cae aquí: rename no cruza sistemas de archivos.
+        // T9 → internal disk lands here: rename does not cross file systems.
         Err(e) if e.kind() == ErrorKind::CrossesDevices => {
             if let Err(cause) = copy_tree(src, &dst, p) {
                 return Err(discard_partial_copy(&dst, cause));
             }
-            // El origen solo se borra si la copia terminó entera.
-            let borrado = if src.is_dir() {
+            // The source is only removed if the copy finished in full.
+            let removed = if src.is_dir() {
                 std::fs::remove_dir_all(src)
             } else {
                 std::fs::remove_file(src)
             };
-            if let Err(e) = borrado {
-                // Aquí no se puede deshacer nada: borrar la copia buena del
-                // destino para «dejarlo como estaba» sería tirar el único
-                // trabajo que sí salió bien. Se cuenta lo que hay.
+            if let Err(e) = removed {
+                // Nothing can be undone here: deleting the good copy at the
+                // destination to "leave things as they were" would throw away
+                // the only work that did go right. What there is gets reported.
                 return Err(OpError::SourceNotRemoved {
                     origin: src.to_path_buf(),
                     destination: dst,
@@ -305,7 +306,7 @@ pub fn move_items(items: &[PathBuf], dest_dir: &Path, sink: &mut dyn FnMut(u64, 
     for (item, size) in items.iter().zip(&sizes) {
         let base = p.done;
         let res = move_one(item, dest_dir, &mut p);
-        // Un rename instantáneo no reporta bytes: normalizamos el acumulado.
+        // An instant rename reports no bytes: we normalize the running total.
         p.set(base + size);
         out.push(OpOutcome {
             path: item.clone(),
@@ -343,8 +344,8 @@ pub fn delete_permanent(items: &[PathBuf]) -> Vec<OpOutcome> {
 }
 
 #[cfg(test)]
-// clippy::cloned_ref_to_slice_refs preferiría `std::slice::from_ref(&x)` en
-// lugar de `&[x.clone()]`; los tests se dejan tal como los da el brief.
+// clippy::cloned_ref_to_slice_refs would prefer `std::slice::from_ref(&x)`
+// instead of `&[x.clone()]`; the tests are left just as the brief gives them.
 #[allow(clippy::cloned_ref_to_slice_refs)]
 mod tests {
     use std::fs;
@@ -352,7 +353,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rechaza_nombres_invalidos() {
+    fn rejects_invalid_names() {
         assert!(validate_name("").is_err());
         assert!(validate_name(".").is_err());
         assert!(validate_name("..").is_err());
@@ -361,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn renombrar_rechaza_si_el_destino_ya_existe() {
+    fn renaming_is_rejected_if_the_destination_already_exists() {
         let d = TempDir::new().unwrap();
         fs::write(d.path().join("a.txt"), b"a").unwrap();
         fs::write(d.path().join("b.txt"), b"b").unwrap();
@@ -370,236 +371,236 @@ mod tests {
     }
 
     #[test]
-    fn renombrar_solo_la_capitalizacion_funciona_en_sistemas_insensibles() {
-        // APFS y exFAT son insensibles a mayúsculas: sin el paso por un
-        // temporal, este rename sería un no-op silencioso.
+    fn renaming_only_the_capitalization_works_on_case_insensitive_systems() {
+        // APFS and exFAT are case-insensitive: without the step through a
+        // temporary, this rename would be a silent no-op.
         let d = TempDir::new().unwrap();
         fs::write(d.path().join("foo.txt"), b"x").unwrap();
-        let nuevo = rename(&d.path().join("foo.txt"), "FOO.txt").unwrap();
-        let leidos: Vec<String> = fs::read_dir(d.path())
+        let new_path = rename(&d.path().join("foo.txt"), "FOO.txt").unwrap();
+        let names: Vec<String> = fs::read_dir(d.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
-        assert_eq!(leidos, vec!["FOO.txt"]);
-        assert!(nuevo.ends_with("FOO.txt"));
+        assert_eq!(names, vec!["FOO.txt"]);
+        assert!(new_path.ends_with("FOO.txt"));
     }
 
-    /// ¿Distingue este volumen «foo» de «FOO»? APFS y HFS+ se pueden formatear
-    /// en las dos variantes, y la colisión peligrosa del renombrado solo puede
-    /// construirse en la sensible, donde los dos archivos coexisten. Se sondea
-    /// con dos nombres desechables dentro del propio directorio del test; si
-    /// resulta insensible, quien llama debe saltarse el test en vez de
-    /// fallarlo, para que siga siendo portable.
-    fn volumen_sensible_a_mayusculas(dir: &Path) -> bool {
-        let minusculas = dir.join(".fm-sonda-caso");
-        let mayusculas = dir.join(".FM-SONDA-CASO");
-        fs::write(&minusculas, b"sonda").unwrap();
-        let sensible = fs::symlink_metadata(&mayusculas).is_err();
-        let _ = fs::remove_file(&minusculas);
-        let _ = fs::remove_file(&mayusculas);
-        sensible
+    /// Does this volume tell "foo" from "FOO"? APFS and HFS+ can be formatted
+    /// in either variant, and the dangerous rename collision can only be built
+    /// on the case-sensitive one, where the two files coexist. It is probed
+    /// with two throwaway names inside the test's own directory; if it turns
+    /// out to be case-insensitive, the caller must skip the test instead of
+    /// failing it, so that it stays portable.
+    fn volume_is_case_sensitive(dir: &Path) -> bool {
+        let lower = dir.join(".fm-case-probe");
+        let upper = dir.join(".FM-CASE-PROBE");
+        fs::write(&lower, b"probe").unwrap();
+        let sensitive = fs::symlink_metadata(&upper).is_err();
+        let _ = fs::remove_file(&lower);
+        let _ = fs::remove_file(&upper);
+        sensitive
     }
 
-    /// El caso que destruye datos: en un volumen sensible «foo.txt» y
-    /// «FOO.txt» son dos archivos, y renombrar el primero sobre el segundo
-    /// tiene que ser una colisión, no un paso por un temporal que borra el
-    /// segundo sin dejar rastro ni en la Papelera.
+    /// The data-destroying case: on a case-sensitive volume "foo.txt" and
+    /// "FOO.txt" are two files, and renaming the first over the second has to
+    /// be a collision, not a step through a temporary that erases the second
+    /// one without leaving a trace, not even in the Trash.
     ///
-    /// Va marcado `#[ignore]` porque solo puede montarse en un volumen
-    /// sensible a mayúsculas, y la instalación por defecto de macOS —de donde
-    /// sale `TMPDIR`— no lo es. Antes se saltaba solo, en silencio: `cargo
-    /// test` decía `ok` y el motivo únicamente aparecía con `--nocapture`, así
-    /// que el test de la peor regresión del proyecto no se ejecutaba y nada lo
-    /// avisaba. Ignorado sale en el resumen, y quien lo pide explícitamente en
-    /// una máquina que no puede correrlo se lleva un fallo ruidoso en vez de
-    /// un `ok` vacío. La rama del «mismo archivo» sí se cubre en cualquier
-    /// máquina con enlaces duros: ver
-    /// `renombrar_un_archivo_sobre_su_enlace_duro_se_rechaza_sin_dejar_temporales`.
+    /// It is marked `#[ignore]` because it can only be set up on a
+    /// case-sensitive volume, and the default macOS install —which is where
+    /// `TMPDIR` comes from— is not one. It used to skip itself, silently:
+    /// `cargo test` said `ok` and the reason only showed up with
+    /// `--nocapture`, so the test for the worst regression in the project was
+    /// not being run and nothing warned about it. Ignored does show up in the
+    /// summary, and whoever asks for it explicitly on a machine that cannot
+    /// run it gets a loud failure instead of an empty `ok`. The "same file"
+    /// branch is covered on any machine with hard links: see
+    /// `renaming_a_file_over_its_hard_link_is_rejected_without_leaving_temporaries`.
     #[test]
-    #[ignore = "necesita un volumen sensible a mayúsculas: formatea uno (APFS \
-                Case-sensitive), apunta ahí TMPDIR y lanza `cargo test -- --ignored`"]
-    fn renombrar_no_pisa_otro_archivo_que_solo_difiere_en_mayusculas() {
+    #[ignore = "needs a case-sensitive volume: format one (APFS Case-sensitive), \
+                point TMPDIR at it and run `cargo test -- --ignored`"]
+    fn renaming_does_not_clobber_another_file_that_differs_only_in_case() {
         let d = TempDir::new().unwrap();
         assert!(
-            volumen_sensible_a_mayusculas(d.path()),
-            "este test se ha pedido a propósito, pero {:?} está en un volumen \
-             insensible a mayúsculas, donde «foo.txt» y «FOO.txt» no pueden \
-             coexistir y no hay colisión que provocar: apunta TMPDIR a un \
-             volumen sensible a mayúsculas y vuelve a lanzarlo",
+            volume_is_case_sensitive(d.path()),
+            "this test was asked for on purpose, but {:?} is on a \
+             case-insensitive volume, where \"foo.txt\" and \"FOO.txt\" cannot \
+             coexist and there is no collision to provoke: point TMPDIR at a \
+             case-sensitive volume and run it again",
             d.path()
         );
 
-        let minusculas = d.path().join("foo.txt");
-        let mayusculas = d.path().join("FOO.txt");
-        fs::write(&minusculas, b"contenido de minusculas").unwrap();
-        fs::write(&mayusculas, b"CONTENIDO DE MAYUSCULAS - NO DEBE PERDERSE").unwrap();
+        let lower = d.path().join("foo.txt");
+        let upper = d.path().join("FOO.txt");
+        fs::write(&lower, b"lowercase content").unwrap();
+        fs::write(&upper, b"UPPERCASE CONTENT - MUST NOT BE LOST").unwrap();
 
-        let err = rename(&minusculas, "FOO.txt").unwrap_err();
+        let err = rename(&lower, "FOO.txt").unwrap_err();
 
-        assert!(matches!(err, OpError::AlreadyExists(_)), "se esperaba colisión, no {err:?}");
+        assert!(matches!(err, OpError::AlreadyExists(_)), "expected a collision, not {err:?}");
         assert_eq!(
-            fs::read(&mayusculas).unwrap(),
-            b"CONTENIDO DE MAYUSCULAS - NO DEBE PERDERSE",
-            "el archivo del destino se ha perdido"
+            fs::read(&upper).unwrap(),
+            b"UPPERCASE CONTENT - MUST NOT BE LOST",
+            "the destination file has been lost"
         );
-        assert_eq!(fs::read(&minusculas).unwrap(), b"contenido de minusculas");
+        assert_eq!(fs::read(&lower).unwrap(), b"lowercase content");
     }
 
     #[test]
-    fn renombrar_un_archivo_sobre_su_enlace_duro_se_rechaza_sin_dejar_temporales() {
-        // Dos enlaces duros son un inodo con dos nombres, y es la única forma
-        // portable de ejercitar la rama del «mismo archivo». Aquí el
-        // renombrado en dos pasos no sirve: POSIX define `rename` como un
-        // no-op con éxito entre dos nombres del mismo inodo, así que el
-        // segundo paso decía que sí sin mover nada y el temporal se quedaba
-        // en la carpeta. Como además no hay nada que renombrar —el archivo ya
-        // se llama «b.txt»—, la respuesta correcta es rechazarlo, que es lo
-        // que contesta `mv`.
+    fn renaming_a_file_over_its_hard_link_is_rejected_without_leaving_temporaries() {
+        // Two hard links are one inode with two names, and that is the only
+        // portable way to exercise the "same file" branch. The two-step rename
+        // is no good here: POSIX defines `rename` as a successful no-op
+        // between two names of the same inode, so the second step said yes
+        // without moving anything and the temporary was left behind in the
+        // folder. Since on top of that there is nothing to rename —the file is
+        // already called "b.txt"—, the right answer is to reject it, which is
+        // what `mv` answers.
         let d = TempDir::new().unwrap();
-        let uno = d.path().join("a.txt");
-        let otro = d.path().join("b.txt");
-        fs::write(&uno, b"un unico inodo").unwrap();
-        if fs::hard_link(&uno, &otro).is_err() {
+        let first = d.path().join("a.txt");
+        let second = d.path().join("b.txt");
+        fs::write(&first, b"a single inode").unwrap();
+        if fs::hard_link(&first, &second).is_err() {
             eprintln!(
-                "saltando renombrar_un_archivo_sobre_su_enlace_duro_se_rechaza_sin_dejar_temporales: \
-                 el volumen de {:?} no admite enlaces duros",
+                "skipping renaming_a_file_over_its_hard_link_is_rejected_without_leaving_temporaries: \
+                 the volume of {:?} does not support hard links",
                 d.path()
             );
             return;
         }
 
-        let err = rename(&uno, "b.txt").unwrap_err();
+        let err = rename(&first, "b.txt").unwrap_err();
 
-        assert!(matches!(err, OpError::SameFile { .. }), "se esperaba «el mismo archivo», no {err:?}");
-        let mut leidos: Vec<String> = fs::read_dir(d.path())
+        assert!(matches!(err, OpError::SameFile { .. }), "expected \"the same file\", not {err:?}");
+        let mut names: Vec<String> = fs::read_dir(d.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
-        leidos.sort();
-        assert_eq!(leidos, vec!["a.txt", "b.txt"], "ni se ha tocado nada ni ha quedado un temporal");
-        assert_eq!(fs::read(&otro).unwrap(), b"un unico inodo");
+        names.sort();
+        assert_eq!(names, vec!["a.txt", "b.txt"], "nothing was touched and no temporary was left");
+        assert_eq!(fs::read(&second).unwrap(), b"a single inode");
     }
 
     #[test]
-    fn renombrar_un_enlace_simbolico_roto_funciona() {
-        // Un enlace roto ocupa un nombre en el directorio y `fm` lo lista,
-        // así que tiene que poder renombrarse aunque su destino no exista.
+    fn renaming_a_broken_symlink_works() {
+        // A broken link takes up a name in the directory and `fm` lists it, so
+        // it has to be renameable even though its target does not exist.
         let d = TempDir::new().unwrap();
-        let enlace = d.path().join("roto");
-        std::os::unix::fs::symlink(d.path().join("no-existe"), &enlace).unwrap();
+        let link = d.path().join("broken");
+        std::os::unix::fs::symlink(d.path().join("does-not-exist"), &link).unwrap();
 
-        let nuevo = rename(&enlace, "renombrado").unwrap();
+        let new_path = rename(&link, "renamed").unwrap();
 
-        assert_eq!(nuevo, d.path().join("renombrado"));
-        assert!(fs::symlink_metadata(&nuevo).unwrap().file_type().is_symlink());
-        assert!(fs::symlink_metadata(&enlace).is_err());
+        assert_eq!(new_path, d.path().join("renamed"));
+        assert!(fs::symlink_metadata(&new_path).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&link).is_err());
     }
 
     #[test]
-    fn mover_un_enlace_simbolico_roto_funciona() {
+    fn moving_a_broken_symlink_works() {
         let d = TempDir::new().unwrap();
-        let destino = d.path().join("destino");
-        fs::create_dir(&destino).unwrap();
-        let enlace = d.path().join("roto");
-        std::os::unix::fs::symlink(d.path().join("no-existe"), &enlace).unwrap();
+        let dest = d.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        let link = d.path().join("broken");
+        std::os::unix::fs::symlink(d.path().join("does-not-exist"), &link).unwrap();
 
-        let out = move_items(std::slice::from_ref(&enlace), &destino, &mut |_, _| {});
+        let out = move_items(std::slice::from_ref(&link), &dest, &mut |_, _| {});
 
         assert!(out[0].error.is_none(), "{:?}", out[0].error);
         assert!(
-            fs::symlink_metadata(destino.join("roto")).unwrap().file_type().is_symlink(),
-            "el enlace debería estar ya en el destino"
+            fs::symlink_metadata(dest.join("broken")).unwrap().file_type().is_symlink(),
+            "the link should already be at the destination"
         );
-        assert!(fs::symlink_metadata(&enlace).is_err());
+        assert!(fs::symlink_metadata(&link).is_err());
     }
 
     #[test]
-    fn mover_no_pisa_un_enlace_simbolico_roto_del_destino() {
-        // Un enlace roto en el destino ocupa el nombre igual que cualquier
-        // otra entrada: es una colisión, no un hueco libre.
+    fn moving_does_not_clobber_a_broken_symlink_at_the_destination() {
+        // A broken link at the destination takes up the name just like any
+        // other entry: it is a collision, not a free slot.
         let d = TempDir::new().unwrap();
-        let destino = d.path().join("destino");
-        fs::create_dir(&destino).unwrap();
-        let origen = d.path().join("a.txt");
-        fs::write(&origen, b"contenido").unwrap();
-        std::os::unix::fs::symlink(destino.join("no-existe"), destino.join("a.txt")).unwrap();
+        let dest = d.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        let src = d.path().join("a.txt");
+        fs::write(&src, b"content").unwrap();
+        std::os::unix::fs::symlink(dest.join("does-not-exist"), dest.join("a.txt")).unwrap();
 
-        let out = move_items(std::slice::from_ref(&origen), &destino, &mut |_, _| {});
+        let out = move_items(std::slice::from_ref(&src), &dest, &mut |_, _| {});
 
-        assert!(out[0].error.is_some(), "el enlace roto del destino es una colisión");
-        assert!(origen.exists(), "el origen no se ha tocado");
+        assert!(out[0].error.is_some(), "the broken link at the destination is a collision");
+        assert!(src.exists(), "the source has not been touched");
         assert!(
-            fs::symlink_metadata(destino.join("a.txt")).unwrap().file_type().is_symlink(),
-            "el enlace del destino sigue en su sitio"
+            fs::symlink_metadata(dest.join("a.txt")).unwrap().file_type().is_symlink(),
+            "the destination link is still in place"
         );
     }
 
     #[test]
-    fn mover_al_directorio_en_el_que_ya_esta_es_un_error() {
+    fn moving_into_the_directory_it_is_already_in_is_an_error() {
         let d = TempDir::new().unwrap();
         let a = d.path().join("a.txt");
-        fs::write(&a, b"hola").unwrap();
+        fs::write(&a, b"hello").unwrap();
 
         let out = move_items(std::slice::from_ref(&a), d.path(), &mut |_, _| {});
 
-        assert!(out[0].error.is_some(), "un movimiento que no mueve nada no es un éxito");
+        assert!(out[0].error.is_some(), "a move that moves nothing is not a success");
         assert!(a.exists());
     }
 
     #[test]
-    fn no_deja_mover_una_carpeta_dentro_de_si_misma() {
+    fn does_not_allow_moving_a_folder_into_itself() {
         let d = TempDir::new().unwrap();
-        let padre = d.path().join("padre");
-        let hijo = padre.join("hijo");
-        fs::create_dir_all(&hijo).unwrap();
-        let out = move_items(&[padre.clone()], &hijo, &mut |_, _| {});
+        let parent = d.path().join("parent");
+        let child = parent.join("child");
+        fs::create_dir_all(&child).unwrap();
+        let out = move_items(&[parent.clone()], &child, &mut |_, _| {});
         assert!(out[0].error.is_some());
-        assert!(padre.exists(), "el origen no se ha tocado");
+        assert!(parent.exists(), "the source has not been touched");
     }
 
     #[test]
-    fn copy_tree_replica_el_arbol_entero_y_reporta_bytes() {
+    fn copy_tree_replicates_the_whole_tree_and_reports_bytes() {
         let d = TempDir::new().unwrap();
         let src = d.path().join("src");
         fs::create_dir_all(src.join("sub")).unwrap();
         fs::write(src.join("a.txt"), vec![b'x'; 100]).unwrap();
         fs::write(src.join("sub/b.txt"), vec![b'y'; 200]).unwrap();
 
-        let mut visto = 0u64;
-        let mut sink = |done: u64, _total: u64| visto = done;
+        let mut seen = 0u64;
+        let mut sink = |done: u64, _total: u64| seen = done;
         let mut p = Progress { done: 0, total: 300, sink: &mut sink };
         copy_tree(&src, &d.path().join("dst"), &mut p).unwrap();
 
         assert_eq!(fs::read(d.path().join("dst/a.txt")).unwrap().len(), 100);
         assert_eq!(fs::read(d.path().join("dst/sub/b.txt")).unwrap().len(), 200);
-        assert_eq!(visto, 300);
+        assert_eq!(seen, 300);
     }
 
     #[test]
-    fn mover_dentro_del_mismo_volumen_conserva_el_contenido() {
+    fn moving_within_the_same_volume_preserves_the_content() {
         let d = TempDir::new().unwrap();
-        let destino = d.path().join("destino");
-        fs::create_dir(&destino).unwrap();
-        fs::write(d.path().join("a.txt"), b"hola").unwrap();
+        let dest = d.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        fs::write(d.path().join("a.txt"), b"hello").unwrap();
 
-        let out = move_items(&[d.path().join("a.txt")], &destino, &mut |_, _| {});
+        let out = move_items(&[d.path().join("a.txt")], &dest, &mut |_, _| {});
         assert!(out[0].error.is_none(), "{:?}", out[0].error);
         assert!(!d.path().join("a.txt").exists());
-        assert_eq!(fs::read(destino.join("a.txt")).unwrap(), b"hola");
+        assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"hello");
     }
 
     #[test]
-    fn detecta_descendencia() {
+    fn detects_descendants() {
         let d = TempDir::new().unwrap();
-        let hijo = d.path().join("a/b");
-        fs::create_dir_all(&hijo).unwrap();
-        assert!(is_descendant(&hijo, d.path()));
+        let child = d.path().join("a/b");
+        fs::create_dir_all(&child).unwrap();
+        assert!(is_descendant(&child, d.path()));
         assert!(is_descendant(d.path(), d.path()));
-        assert!(!is_descendant(d.path(), &hijo));
+        assert!(!is_descendant(d.path(), &child));
     }
 
     #[test]
-    fn borrado_permanente_elimina_de_verdad() {
+    fn permanent_deletion_really_removes() {
         let d = TempDir::new().unwrap();
         let f = d.path().join("a.txt");
         fs::write(&f, b"x").unwrap();
@@ -608,42 +609,43 @@ mod tests {
         assert!(!f.exists());
     }
 
-    /// Sondea si `a` y `b` viven en volúmenes distintos, con un archivo
-    /// desechable —nunca el árbol que el test va a mover— y observando si
-    /// intentar moverlo de uno a otro devuelve `ErrorKind::CrossesDevices`.
-    /// Si en esta máquina resultan ser el mismo volumen, quien llama debe
-    /// saltarse el test en vez de fallarlo, para que siga siendo portable.
-    fn en_volumenes_distintos(a: &Path, b: &Path) -> bool {
-        let origen = a.join(".fm-sonda");
-        let destino = b.join(".fm-sonda");
-        fs::write(&origen, b"sonda").unwrap();
-        match std::fs::rename(&origen, &destino) {
+    /// Probes whether `a` and `b` live on different volumes, with a throwaway
+    /// file —never the tree the test is about to move— and by watching whether
+    /// trying to move it from one to the other returns
+    /// `ErrorKind::CrossesDevices`. If on this machine they turn out to be the
+    /// same volume, the caller must skip the test instead of failing it, so
+    /// that it stays portable.
+    fn on_different_volumes(a: &Path, b: &Path) -> bool {
+        let src = a.join(".fm-probe");
+        let dst = b.join(".fm-probe");
+        fs::write(&src, b"probe").unwrap();
+        match std::fs::rename(&src, &dst) {
             Ok(()) => {
-                let _ = fs::remove_file(&destino);
+                let _ = fs::remove_file(&dst);
                 false
             }
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
-                let _ = fs::remove_file(&origen);
+                let _ = fs::remove_file(&src);
                 true
             }
-            Err(e) => panic!("fallo inesperado al sondear volúmenes: {e}"),
+            Err(e) => panic!("unexpected failure while probing volumes: {e}"),
         }
     }
 
     #[test]
-    fn mover_entre_volumenes_distintos_copia_el_arbol_y_borra_el_origen() {
-        // Origen en el volumen del repositorio (T9, exFAT); destino en
-        // TMPDIR (disco interno, APFS). Si en esta máquina no resultan ser
-        // volúmenes distintos, el test se salta en vez de fallar.
+    fn moving_across_volumes_copies_the_tree_and_removes_the_source() {
+        // Source on the repository's volume (T9, exFAT); destination in TMPDIR
+        // (internal disk, APFS). If on this machine they do not turn out to be
+        // different volumes, the test skips instead of failing.
         let d1 = tempfile::Builder::new()
             .tempdir_in(env!("CARGO_MANIFEST_DIR"))
             .unwrap();
         let d2 = TempDir::new().unwrap();
 
-        if !en_volumenes_distintos(d1.path(), d2.path()) {
+        if !on_different_volumes(d1.path(), d2.path()) {
             eprintln!(
-                "saltando mover_entre_volumenes_distintos_copia_el_arbol_y_borra_el_origen: \
-                 {:?} y {:?} están en el mismo volumen en esta máquina",
+                "skipping moving_across_volumes_copies_the_tree_and_removes_the_source: \
+                 {:?} and {:?} are on the same volume on this machine",
                 d1.path(),
                 d2.path()
             );
@@ -655,180 +657,181 @@ mod tests {
         fs::write(src.join("a.txt"), vec![b'x'; 100]).unwrap();
         fs::write(src.join("sub/b.txt"), vec![b'y'; 200]).unwrap();
 
-        let dest_dir = d2.path().join("destino");
+        let dest_dir = d2.path().join("dest");
         fs::create_dir(&dest_dir).unwrap();
 
         let out = move_items(std::slice::from_ref(&src), &dest_dir, &mut |_, _| {});
 
         assert!(out[0].error.is_none(), "{:?}", out[0].error);
-        assert!(!src.exists(), "el origen debería haberse borrado tras la copia");
+        assert!(!src.exists(), "the source should have been removed after the copy");
         assert_eq!(fs::read(dest_dir.join("src/a.txt")).unwrap().len(), 100);
         assert_eq!(fs::read(dest_dir.join("src/sub/b.txt")).unwrap().len(), 200);
     }
 
     #[test]
-    fn si_la_copia_entre_volumenes_falla_el_origen_sobrevive() {
+    fn if_the_cross_volume_copy_fails_the_source_survives() {
         use std::os::unix::fs::PermissionsExt;
 
-        // Dirección deliberada, no invertir: exFAT (T9) ignora chmod en
-        // silencio, así que el volumen que hay que poder bloquear con
-        // permisos —el destino— tiene que ser el disco interno (APFS).
+        // The direction is deliberate, do not flip it: exFAT (T9) silently
+        // ignores chmod, so the volume that has to be lockable with
+        // permissions —the destination— has to be the internal disk (APFS).
         let d1 = tempfile::Builder::new()
             .tempdir_in(env!("CARGO_MANIFEST_DIR"))
             .unwrap();
         let d2 = TempDir::new().unwrap();
 
-        if !en_volumenes_distintos(d1.path(), d2.path()) {
+        if !on_different_volumes(d1.path(), d2.path()) {
             eprintln!(
-                "saltando si_la_copia_entre_volumenes_falla_el_origen_sobrevive: \
-                 {:?} y {:?} están en el mismo volumen en esta máquina",
+                "skipping if_the_cross_volume_copy_fails_the_source_survives: \
+                 {:?} and {:?} are on the same volume on this machine",
                 d1.path(),
                 d2.path()
             );
             return;
         }
 
-        let src = d1.path().join("origen.txt");
-        fs::write(&src, b"contenido intacto").unwrap();
+        let src = d1.path().join("source.txt");
+        fs::write(&src, b"untouched content").unwrap();
 
-        let dest_dir = d2.path().join("destino");
+        let dest_dir = d2.path().join("dest");
         fs::create_dir(&dest_dir).unwrap();
-        let permisos_originales = fs::metadata(&dest_dir).unwrap().permissions();
-        let mut solo_lectura = permisos_originales.clone();
-        solo_lectura.set_mode(0o555);
-        fs::set_permissions(&dest_dir, solo_lectura).unwrap();
+        let original_permissions = fs::metadata(&dest_dir).unwrap().permissions();
+        let mut read_only = original_permissions.clone();
+        read_only.set_mode(0o555);
+        fs::set_permissions(&dest_dir, read_only).unwrap();
 
         let out = move_items(std::slice::from_ref(&src), &dest_dir, &mut |_, _| {});
 
-        // Restaurar antes de las aserciones: si algo de abajo hace fallar el
-        // test, el TempDir todavía tiene que poder limpiarse.
-        fs::set_permissions(&dest_dir, permisos_originales).unwrap();
+        // Restore before the assertions: if anything below makes the test fail,
+        // the TempDir still has to be able to clean itself up.
+        fs::set_permissions(&dest_dir, original_permissions).unwrap();
 
-        assert!(out[0].error.is_some(), "se esperaba que la copia fallase");
-        assert!(src.exists(), "el origen no debería borrarse si la copia falló");
-        assert_eq!(fs::read(&src).unwrap(), b"contenido intacto");
+        assert!(out[0].error.is_some(), "the copy was expected to fail");
+        assert!(src.exists(), "the source should not be removed if the copy failed");
+        assert_eq!(fs::read(&src).unwrap(), b"untouched content");
     }
 
     #[test]
-    fn si_el_original_no_se_puede_borrar_tras_copiarlo_el_error_dice_que_hay_dos_copias() {
+    fn if_the_original_cannot_be_removed_after_copying_the_error_says_there_are_two_copies() {
         use std::os::unix::fs::PermissionsExt;
 
-        // El desenlace más confuso de un movimiento entre volúmenes: la copia
-        // termina entera y es el borrado del original el que falla. Lo que
-        // queda no es ni un movimiento ni un fallo, es una copia, y el usuario
-        // no puede adivinar de un error de `unlink` si su archivo se movió, se
-        // copió o se perdió.
+        // The most confusing outcome of a move across volumes: the copy
+        // finishes in full and it is removing the original that fails. What is
+        // left is neither a move nor a failure, it is a copy, and from an
+        // `unlink` error the user cannot guess whether their file was moved,
+        // copied or lost.
         //
-        // Dirección deliberada: lo que hay que poder bloquear con permisos es
-        // la carpeta del ORIGEN —sin permiso de escritura no se puede
-        // desenlazar lo que hay dentro, pero sí leerlo, así que la copia
-        // termina y el borrado no—, y exFAT (T9) ignora chmod en silencio; el
-        // origen va entonces en el disco interno (APFS) y el destino en T9.
+        // The direction is deliberate: what has to be lockable with
+        // permissions is the SOURCE folder —without write permission what is
+        // inside it cannot be unlinked, but it can be read, so the copy
+        // finishes and the removal does not—, and exFAT (T9) silently ignores
+        // chmod; the source therefore goes on the internal disk (APFS) and the
+        // destination on T9.
         let d1 = TempDir::new().unwrap();
         let d2 = tempfile::Builder::new()
             .tempdir_in(env!("CARGO_MANIFEST_DIR"))
             .unwrap();
 
-        if !en_volumenes_distintos(d1.path(), d2.path()) {
+        if !on_different_volumes(d1.path(), d2.path()) {
             eprintln!(
-                "saltando si_el_original_no_se_puede_borrar_tras_copiarlo_el_error_dice_que_hay_dos_copias: \
-                 {:?} y {:?} están en el mismo volumen en esta máquina",
+                "skipping if_the_original_cannot_be_removed_after_copying_the_error_says_there_are_two_copies: \
+                 {:?} and {:?} are on the same volume on this machine",
                 d1.path(),
                 d2.path()
             );
             return;
         }
 
-        let bloqueada = d1.path().join("bloqueada");
-        fs::create_dir(&bloqueada).unwrap();
-        let src = bloqueada.join("origen.txt");
-        fs::write(&src, b"contenido completo").unwrap();
+        let locked = d1.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        let src = locked.join("source.txt");
+        fs::write(&src, b"complete content").unwrap();
 
-        let dest_dir = d2.path().join("destino");
+        let dest_dir = d2.path().join("dest");
         fs::create_dir(&dest_dir).unwrap();
 
-        let permisos_originales = fs::metadata(&bloqueada).unwrap().permissions();
-        fs::set_permissions(&bloqueada, fs::Permissions::from_mode(0o555)).unwrap();
+        let original_permissions = fs::metadata(&locked).unwrap().permissions();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
 
         let out = move_items(std::slice::from_ref(&src), &dest_dir, &mut |_, _| {});
 
-        // Restaurar antes de las aserciones: si algo de abajo hace fallar el
-        // test, el TempDir todavía tiene que poder limpiarse.
-        fs::set_permissions(&bloqueada, permisos_originales).unwrap();
+        // Restore before the assertions: if anything below makes the test fail,
+        // the TempDir still has to be able to clean itself up.
+        fs::set_permissions(&locked, original_permissions).unwrap();
 
-        let err = out[0].error.clone().expect("se esperaba que el borrado del original fallase");
+        let err = out[0].error.clone().expect("removing the original was expected to fail");
         assert_eq!(
-            fs::read(dest_dir.join("origen.txt")).unwrap(),
-            b"contenido completo",
-            "la copia del destino sí terminó entera"
+            fs::read(dest_dir.join("source.txt")).unwrap(),
+            b"complete content",
+            "the copy at the destination did finish in full"
         );
-        assert_eq!(fs::read(&src).unwrap(), b"contenido completo", "y el original sigue donde estaba");
+        assert_eq!(fs::read(&src).unwrap(), b"complete content", "and the original is still where it was");
         assert!(
             err.contains("was copied") && err.contains("in full"),
-            "el error tiene que decir que la copia se completó entera: {err}"
+            "the error has to say that the copy completed in full: {err}"
         );
         assert!(
             err.contains("the original could not be removed"),
-            "y que lo que falló fue borrar el original: {err}"
+            "and that what failed was removing the original: {err}"
         );
         assert!(
             err.contains("in each place"),
-            "y que ahora hay una copia completa en los dos sitios: {err}"
+            "and that there is now a complete copy in each place: {err}"
         );
     }
 
     #[test]
-    fn si_la_copia_entre_volumenes_falla_a_medias_no_queda_nada_en_el_destino() {
+    fn if_the_cross_volume_copy_fails_halfway_nothing_is_left_at_the_destination() {
         use std::os::unix::fs::PermissionsExt;
 
-        // Dirección deliberada, inversa a la del test de arriba: aquí lo que
-        // hay que poder bloquear con permisos es un archivo del ORIGEN, para
-        // que la copia reviente con parte del árbol ya escrita, y exFAT (T9)
-        // ignora chmod en silencio; así que el origen va en el disco interno
-        // (APFS) y el destino en T9.
+        // The direction is deliberate, the reverse of the test above: here what
+        // has to be lockable with permissions is a file in the SOURCE, so that
+        // the copy blows up with part of the tree already written, and exFAT
+        // (T9) silently ignores chmod; so the source goes on the internal disk
+        // (APFS) and the destination on T9.
         let d1 = TempDir::new().unwrap();
         let d2 = tempfile::Builder::new()
             .tempdir_in(env!("CARGO_MANIFEST_DIR"))
             .unwrap();
 
-        if !en_volumenes_distintos(d1.path(), d2.path()) {
+        if !on_different_volumes(d1.path(), d2.path()) {
             eprintln!(
-                "saltando si_la_copia_entre_volumenes_falla_a_medias_no_queda_nada_en_el_destino: \
-                 {:?} y {:?} están en el mismo volumen en esta máquina",
+                "skipping if_the_cross_volume_copy_fails_halfway_nothing_is_left_at_the_destination: \
+                 {:?} and {:?} are on the same volume on this machine",
                 d1.path(),
                 d2.path()
             );
             return;
         }
 
-        let arbol = d1.path().join("arbol");
-        fs::create_dir_all(arbol.join("sub")).unwrap();
-        fs::write(arbol.join("a.txt"), vec![b'x'; 50]).unwrap();
-        fs::write(arbol.join("sub/b.txt"), vec![b'y'; 50]).unwrap();
-        let ilegible = arbol.join("sub/ilegible.txt");
-        fs::write(&ilegible, vec![b'z'; 50]).unwrap();
-        fs::set_permissions(&ilegible, fs::Permissions::from_mode(0o000)).unwrap();
+        let tree = d1.path().join("tree");
+        fs::create_dir_all(tree.join("sub")).unwrap();
+        fs::write(tree.join("a.txt"), vec![b'x'; 50]).unwrap();
+        fs::write(tree.join("sub/b.txt"), vec![b'y'; 50]).unwrap();
+        let unreadable = tree.join("sub/unreadable.txt");
+        fs::write(&unreadable, vec![b'z'; 50]).unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
 
-        let dest_dir = d2.path().join("destino");
+        let dest_dir = d2.path().join("dest");
         fs::create_dir(&dest_dir).unwrap();
 
-        let out = move_items(std::slice::from_ref(&arbol), &dest_dir, &mut |_, _| {});
+        let out = move_items(std::slice::from_ref(&tree), &dest_dir, &mut |_, _| {});
 
-        // Restaurar antes de las aserciones: si algo de abajo hace fallar el
-        // test, el TempDir todavía tiene que poder limpiarse.
-        let _ = fs::set_permissions(&ilegible, fs::Permissions::from_mode(0o644));
+        // Restore before the assertions: if anything below makes the test fail,
+        // the TempDir still has to be able to clean itself up.
+        let _ = fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644));
 
-        let err = out[0].error.clone().expect("se esperaba que la copia fallase");
-        assert!(arbol.exists(), "el origen no debería borrarse si la copia falló");
+        let err = out[0].error.clone().expect("the copy was expected to fail");
+        assert!(tree.exists(), "the source should not be removed if the copy failed");
         assert!(
-            fs::symlink_metadata(dest_dir.join("arbol")).is_err(),
-            "el destino se ha quedado con una copia a medias que parece buena: {:?}",
-            fs::read_dir(dest_dir.join("arbol"))
+            fs::symlink_metadata(dest_dir.join("tree")).is_err(),
+            "the destination has been left with a half-finished copy that looks good: {:?}",
+            fs::read_dir(dest_dir.join("tree"))
                 .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect::<Vec<_>>())
         );
         assert!(
             err.contains("destination"),
-            "el error tiene que decir qué ha pasado con el destino: {err}"
+            "the error has to say what happened to the destination: {err}"
         );
     }
 }

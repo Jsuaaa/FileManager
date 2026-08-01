@@ -1,36 +1,37 @@
-// --- Mapa de teclas ---------------------------------------------------------
+// --- Key map ----------------------------------------------------------------
 //
-// La única traducción de tecla a acción que hay en la aplicación, con un
-// mapa por modo: el de la vista normal y el de los modales. El del buscador
-// vive en `search`, junto al resto de la búsqueda. Ninguna tecla de aquí
-// llega al disco por su cuenta: las cuatro destructivas abren un diálogo y
-// se paran ahí.
+// The only key-to-action translation in the application, with one map per
+// mode: the one for the normal view and the one for the modals. The search
+// bar's lives in `search`, next to the rest of the search. No key here
+// reaches the disk on its own: the four destructive ones open a dialog and
+// stop there.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::App;
-use super::editing::{borrar_atras, insertar, mover_derecha, mover_izquierda};
+use super::editing::{delete_back, insert, move_left, move_right};
 use super::state::{Flow, Modal, Mode};
 
-/// Qué hacer con el modal tras procesar una tecla. Existe para separar la
-/// mutación del buffer (que necesita `&mut self.mode`) de la reacción (que
-/// necesita `&mut self` entero).
-enum Respuesta {
-    Nada,
-    Cerrar,
-    Confirmar,
-    Salir,
+/// What to do with the modal after processing a key. It exists to separate
+/// the buffer mutation (which needs `&mut self.mode`) from the reaction
+/// (which needs all of `&mut self`).
+enum Response {
+    Nothing,
+    Close,
+    Confirm,
+    Quit,
 }
 
-// Qué hace cada tecla y a cuál de los dos mapas —vista normal o modal— va.
+// What each key does and which of the two maps —normal view or modal— it
+// belongs to.
 impl App {
     pub(super) fn on_key(&mut self, k: KeyEvent) -> Flow {
-        // Ctrl-C sale desde donde sea, y en particular con una operación en
-        // curso: si el hilo se atasca —un volumen de red, un `remove_dir_all`
-        // sobre un árbol enorme— esta es la salida. Es segura: `self.op` es un
-        // `JoinHandle` al que nadie espera, así que el hilo se va con el
-        // proceso. Lo que no es, y el README lo dice, es una cancelación: lo
-        // que la operación llevara hecho se queda hecho.
+        // Ctrl-C quits from wherever, and in particular with an operation in
+        // flight: if the thread gets stuck —a network volume, a
+        // `remove_dir_all` over a huge tree— this is the way out. It is safe:
+        // `self.op` is a `JoinHandle` nobody is waiting on, so the thread goes
+        // away with the process. What it is not, and the README says so, is a
+        // cancellation: whatever the operation had already done stays done.
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Flow::Quit;
         }
@@ -45,10 +46,10 @@ impl App {
 
     fn on_key_normal(&mut self, k: KeyEvent) -> Flow {
         if k.modifiers.contains(KeyModifiers::CONTROL) {
-            let media = (self.viewport / 2).max(1) as isize;
+            let half = (self.viewport / 2).max(1) as isize;
             match k.code {
-                KeyCode::Char('d') => self.move_cursor(media),
-                KeyCode::Char('u') => self.move_cursor(-media),
+                KeyCode::Char('d') => self.move_cursor(half),
+                KeyCode::Char('u') => self.move_cursor(-half),
                 KeyCode::Char('a') => self.mark_all(),
                 _ => {}
             }
@@ -83,8 +84,9 @@ impl App {
                 self.resort();
             }
             KeyCode::Char('R') => {
-                // El peso cacheado de la carpeta (y el de sus ancestros) deja
-                // de valer: al releer se recalcula en vez de servirse la copia.
+                // The cached size of the folder (and that of its ancestors)
+                // stops being valid: rereading recomputes it instead of
+                // serving the copy.
                 self.sizes.invalidate(&self.cwd);
                 self.reload();
             }
@@ -105,8 +107,8 @@ impl App {
             KeyCode::Esc => self.marks.clear(),
             KeyCode::Char('?') => self.mode = Mode::Modal(Modal::Help),
 
-            // Las cuatro operaciones que cambian el disco. Ninguna de estas
-            // teclas ejecuta nada: todas abren un diálogo y esperan.
+            // The four operations that change the disk. None of these keys
+            // runs anything: they all open a dialog and wait.
             KeyCode::Char('r') => self.ask_rename(),
             KeyCode::Char('x') => self.cut(),
             KeyCode::Char('p') => self.ask_paste(),
@@ -118,96 +120,98 @@ impl App {
         Flow::Continue
     }
 
-    /// Mapa de teclas de los modales. `Esc` cierra siempre sin ejecutar nada;
-    /// `Enter` confirma, salvo en `TypeToConfirm` mientras lo escrito no
-    /// coincida exactamente con lo esperado. Cualquier otra tecla que no sea
-    /// edición de texto se ignora: un diálogo no se acepta de rebote.
+    /// The key map of the modals. `Esc` always closes without running
+    /// anything; `Enter` confirms, except in `TypeToConfirm` while what has
+    /// been typed does not match exactly what is expected. Any other key that
+    /// is not text editing is ignored: a dialog is not accepted by a stray
+    /// keypress.
     fn on_key_modal(&mut self, k: KeyEvent) -> Flow {
-        // Ctrl y Alt quedan libres para atajos: no se escriben.
-        let escribible = !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        // Ctrl and Alt stay free for shortcuts: they are not typed.
+        let typable = !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
 
-        let respuesta = {
+        let response = {
             let Mode::Modal(modal) = &mut self.mode else { return Flow::Continue };
             match modal {
-                // La ayuda no decide nada: se cierra con lo que sea.
-                Modal::Help => Respuesta::Cerrar,
+                // The help decides nothing: it closes with whatever key.
+                Modal::Help => Response::Close,
 
-                // Mientras el hilo trabaja no hay nada que confirmar, y cerrar
-                // el diálogo dejaría abrir una segunda operación encima. Pero
-                // salir sí: una operación que no se puede cancelar no puede
-                // además secuestrar la aplicación hasta que termine.
+                // While the thread is working there is nothing to confirm, and
+                // closing the dialog would allow a second operation to be
+                // opened on top of it. Quitting, though, yes: an operation
+                // that cannot be cancelled must not on top of that hijack the
+                // application until it finishes.
                 Modal::Progress { .. } => match k.code {
-                    KeyCode::Char('q') => Respuesta::Salir,
-                    _ => Respuesta::Nada,
+                    KeyCode::Char('q') => Response::Quit,
+                    _ => Response::Nothing,
                 },
 
                 Modal::Report { lines, scroll, .. } => match k.code {
-                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => Respuesta::Cerrar,
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => Response::Close,
                     KeyCode::Char('j') | KeyCode::Down => {
-                        let ultimo = lines.len().saturating_sub(1);
-                        let ultimo = u16::try_from(ultimo).unwrap_or(u16::MAX);
-                        *scroll = scroll.saturating_add(1).min(ultimo);
-                        Respuesta::Nada
+                        let last = lines.len().saturating_sub(1);
+                        let last = u16::try_from(last).unwrap_or(u16::MAX);
+                        *scroll = scroll.saturating_add(1).min(last);
+                        Response::Nothing
                     }
                     KeyCode::Char('k') | KeyCode::Up => {
                         *scroll = scroll.saturating_sub(1);
-                        Respuesta::Nada
+                        Response::Nothing
                     }
-                    _ => Respuesta::Nada,
+                    _ => Response::Nothing,
                 },
 
                 Modal::Confirm { .. } => match k.code {
-                    KeyCode::Esc => Respuesta::Cerrar,
-                    KeyCode::Enter => Respuesta::Confirmar,
-                    _ => Respuesta::Nada,
+                    KeyCode::Esc => Response::Close,
+                    KeyCode::Enter => Response::Confirm,
+                    _ => Response::Nothing,
                 },
 
                 Modal::Input { buffer, cursor, .. } => match k.code {
-                    KeyCode::Esc => Respuesta::Cerrar,
-                    KeyCode::Enter => Respuesta::Confirmar,
+                    KeyCode::Esc => Response::Close,
+                    KeyCode::Enter => Response::Confirm,
                     KeyCode::Backspace => {
-                        borrar_atras(buffer, cursor);
-                        Respuesta::Nada
+                        delete_back(buffer, cursor);
+                        Response::Nothing
                     }
                     KeyCode::Left => {
-                        mover_izquierda(buffer, cursor);
-                        Respuesta::Nada
+                        move_left(buffer, cursor);
+                        Response::Nothing
                     }
                     KeyCode::Right => {
-                        mover_derecha(buffer, cursor);
-                        Respuesta::Nada
+                        move_right(buffer, cursor);
+                        Response::Nothing
                     }
-                    KeyCode::Char(c) if escribible => {
-                        insertar(buffer, cursor, c);
-                        Respuesta::Nada
+                    KeyCode::Char(c) if typable => {
+                        insert(buffer, cursor, c);
+                        Response::Nothing
                     }
-                    _ => Respuesta::Nada,
+                    _ => Response::Nothing,
                 },
 
-                // El borrado permanente no se confirma con una tecla: hay que
-                // escribir el nombre entero y exacto. Un `Enter` con el texto
-                // a medias, o parecido, no hace absolutamente nada.
+                // Permanent deletion is not confirmed with a single key: the
+                // whole exact name has to be typed. An `Enter` with the text
+                // half written, or merely similar, does absolutely nothing.
                 Modal::TypeToConfirm { buffer, expected, .. } => match k.code {
-                    KeyCode::Esc => Respuesta::Cerrar,
-                    KeyCode::Enter if buffer == expected => Respuesta::Confirmar,
+                    KeyCode::Esc => Response::Close,
+                    KeyCode::Enter if buffer == expected => Response::Confirm,
                     KeyCode::Backspace => {
                         buffer.pop();
-                        Respuesta::Nada
+                        Response::Nothing
                     }
-                    KeyCode::Char(c) if escribible => {
+                    KeyCode::Char(c) if typable => {
                         buffer.push(c);
-                        Respuesta::Nada
+                        Response::Nothing
                     }
-                    _ => Respuesta::Nada,
+                    _ => Response::Nothing,
                 },
             }
         };
 
-        match respuesta {
-            Respuesta::Nada => {}
-            Respuesta::Cerrar => self.mode = Mode::Normal,
-            Respuesta::Confirmar => self.confirm(),
-            Respuesta::Salir => return Flow::Quit,
+        match response {
+            Response::Nothing => {}
+            Response::Close => self.mode = Mode::Normal,
+            Response::Confirm => self.confirm(),
+            Response::Quit => return Flow::Quit,
         }
         Flow::Continue
     }

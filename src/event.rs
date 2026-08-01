@@ -1,5 +1,5 @@
-//! Canal unificado de eventos: teclado, redimensionado, tick y los mensajes
-//! que mandan los hilos de fondo (pesos, búsqueda y operaciones).
+//! Unified event channel: keyboard, resize, tick and the messages sent by the
+//! background threads (sizes, search and operations).
 
 use std::path::PathBuf;
 use std::thread;
@@ -15,10 +15,10 @@ pub enum AppEvent {
     Key(KeyEvent),
     Resize(u16, u16),
     Size { path: PathBuf, state: SizeState },
-    /// Un lote de rutas de la búsqueda recursiva. `truncated` lo dice el
-    /// propio recorrido cuando topa con el tope de rutas: deducirlo de
-    /// `paths.len()` no funciona —el recorrido para *al* alcanzarlo, así que
-    /// la cuenta que llega nunca lo supera— y el aviso quedaba inalcanzable.
+    /// A batch of paths from the recursive search. `truncated` is reported by
+    /// the walk itself when it hits the path cap: deducing it from
+    /// `paths.len()` does not work —the walk stops *on* reaching it, so the
+    /// count that arrives never exceeds it— and the warning was unreachable.
     SearchBatch { paths: Vec<PathBuf>, done: bool, truncated: bool },
     OpProgress { done: u64, total: u64 },
     OpDone { outcomes: Vec<OpOutcome>, label: String },
@@ -30,8 +30,8 @@ pub struct Events {
     rx: Receiver<AppEvent>,
 }
 
-// `Events::new()` no toma argumentos, así que clippy pediría un `Default`.
-// Un `Default` que arranca dos hilos sería peor: se queda el allow.
+// `Events::new()` takes no arguments, so clippy would ask for a `Default`.
+// A `Default` that spawns two threads would be worse: the allow stays.
 #[allow(clippy::new_without_default)]
 impl Events {
     pub fn new() -> Events {
@@ -41,8 +41,8 @@ impl Events {
         thread::spawn(move || {
             loop {
                 match event::read() {
-                    // Sin el filtro de Press, cada tecla llega dos veces en las
-                    // terminales que reportan también el Release.
+                    // Without the Press filter, every key arrives twice on the
+                    // terminals that also report the Release.
                     Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                         if keys.send(AppEvent::Key(k)).is_err() {
                             break;

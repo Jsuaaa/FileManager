@@ -4,7 +4,7 @@ use ratatui::backend::TestBackend;
 use fm::app::{Modal, PendingAction, Severity};
 use fm::ui::modal::{centered, render_modal};
 
-fn texto(t: &Terminal<TestBackend>) -> String {
+fn text(t: &Terminal<TestBackend>) -> String {
     let buf = t.backend().buffer();
     let area = buf.area();
     (0..area.height)
@@ -14,7 +14,7 @@ fn texto(t: &Terminal<TestBackend>) -> String {
 }
 
 #[test]
-fn centrar_deja_el_mismo_margen_a_ambos_lados() {
+fn centering_leaves_the_same_margin_on_both_sides() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 40);
     let r = centered(area, 40, 10);
     assert_eq!(r.width, 40);
@@ -24,7 +24,7 @@ fn centrar_deja_el_mismo_margen_a_ambos_lados() {
 }
 
 #[test]
-fn el_modal_de_confirmacion_dibuja_titulo_y_cuerpo() {
+fn the_confirmation_modal_draws_title_and_body() {
     let modal = Modal::Confirm {
         title: "Move to Trash".into(),
         body: vec!["target/  (1.1 GB)".into()],
@@ -34,14 +34,14 @@ fn el_modal_de_confirmacion_dibuja_titulo_y_cuerpo() {
     let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
-    let out = texto(&t);
+    let out = text(&t);
     assert!(out.contains("Move to Trash"));
     assert!(out.contains("target/  (1.1 GB)"));
-    assert!(out.contains("enter"), "recuerda cómo confirmar: {out}");
+    assert!(out.contains("enter"), "it reminds you how to confirm: {out}");
 }
 
 #[test]
-fn el_modal_de_entrada_muestra_el_cursor_dentro_del_texto() {
+fn the_input_modal_shows_the_cursor_inside_the_text() {
     let modal = Modal::Input {
         title: "Rename".into(),
         buffer: "Cargo.toml".into(),
@@ -51,14 +51,14 @@ fn el_modal_de_entrada_muestra_el_cursor_dentro_del_texto() {
     let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
-    let out = texto(&t);
+    let out = text(&t);
     assert!(out.contains("Rename"));
     assert!(out.contains("Cargo"));
-    assert!(out.contains('█'), "el cursor se ve: {out}");
+    assert!(out.contains('█'), "the cursor is visible: {out}");
 }
 
 #[test]
-fn el_borrado_permanente_pide_escribir_el_nombre() {
+fn permanent_deletion_asks_for_the_name_to_be_typed() {
     let modal = Modal::TypeToConfirm {
         title: "PERMANENT deletion".into(),
         body: vec!["target/  (1.1 GB)".into()],
@@ -69,17 +69,17 @@ fn el_borrado_permanente_pide_escribir_el_nombre() {
     let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
-    let out = texto(&t);
+    let out = text(&t);
     assert!(out.contains("PERMANENT"));
-    assert!(out.contains("target"), "dice qué hay que escribir: {out}");
+    assert!(out.contains("target"), "it says what has to be typed: {out}");
 }
 
-/// El hueco de seguridad que cierra la tarea 15: con varios elementos
-/// marcados, el borrado permanente mostraba un recuento pero nunca los
-/// nombres de lo que iba a destruir. Ahora el diálogo tiene que enseñar cada
-/// nombre, igual que ya hacía el de la Papelera.
+/// The safety gap closed by task 15: with several items marked, permanent
+/// deletion showed a count but never the names of what it was about to
+/// destroy. Now the dialog has to show every name, just like the Trash one
+/// already did.
 #[test]
-fn el_borrado_permanente_de_varios_nombra_cada_elemento_en_pantalla() {
+fn permanent_deletion_of_several_names_every_item_on_screen() {
     let modal = Modal::TypeToConfirm {
         title: "PERMANENT deletion of 3 items".into(),
         body: vec![
@@ -94,19 +94,19 @@ fn el_borrado_permanente_de_varios_nombra_cada_elemento_en_pantalla() {
     let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
-    let out = texto(&t);
-    assert!(out.contains("foto-vacaciones.jpg"), "nombra el primero: {out}");
-    assert!(out.contains("2.3 MB"), "y su peso: {out}");
-    assert!(out.contains("informe-final.pdf"), "nombra el segundo: {out}");
-    assert!(out.contains("proyecto-viejo/"), "nombra el tercero: {out}");
-    assert!(out.contains("1.1 GB"), "y el peso del tercero: {out}");
+    let out = text(&t);
+    assert!(out.contains("foto-vacaciones.jpg"), "it names the first one: {out}");
+    assert!(out.contains("2.3 MB"), "and its size: {out}");
+    assert!(out.contains("informe-final.pdf"), "it names the second one: {out}");
+    assert!(out.contains("proyecto-viejo/"), "it names the third one: {out}");
+    assert!(out.contains("1.1 GB"), "and the size of the third one: {out}");
 }
 
-/// Cuando son demasiados para caber, la lista se corta pero lo dice: nunca
-/// en silencio. `App::describir` ya produce esta línea final; aquí se
-/// comprueba que también llega a la pantalla.
+/// When there are too many to fit, the list gets cut short but says so: never
+/// in silence. `App::describe` already produces this final line; what is
+/// checked here is that it also makes it to the screen.
 #[test]
-fn el_borrado_permanente_de_muchos_avisa_cuantos_quedan_fuera_de_la_lista() {
+fn permanent_deletion_of_many_says_how_many_are_left_out_of_the_list() {
     let mut body: Vec<String> = (0..12).map(|i| format!("archivo-{i:02}.txt  (1 B)")).collect();
     body.push("… and 8 more".into());
     let modal = Modal::TypeToConfirm {
@@ -119,75 +119,80 @@ fn el_borrado_permanente_de_muchos_avisa_cuantos_quedan_fuera_de_la_lista() {
     let mut t = Terminal::new(TestBackend::new(70, 30)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
-    let out = texto(&t);
-    assert!(out.contains("… and 8 more"), "dice cuántos quedan fuera, no los silencia: {out}");
-}
-
-// La altura del modal se calcula sobre filas ya envueltas (lo que `Wrap` va
-// a necesitar), no sobre líneas lógicas: si alguien vuelve a la fórmula
-// ingenua (una fila por línea del cuerpo), esta aserción vuelve a fallar,
-// porque el borde recorta el final de la ayuda —la sección «Quit», que es
-// donde se cuenta cómo se sale— aun en una terminal corriente.
-//
-// La cuenta: cuatro filas de la tabla rozan el ancho del cuadro (fijo, no
-// depende de lo ancha que sea la terminal) y el interior útil —ese ancho
-// menos el borde y el padding— las parte en dos, así que las once líneas
-// lógicas ocupan quince filas. La fórmula ingenua se queda dos cortas, y las
-// dos que deja fuera son justo las dos últimas: las de «Quit».
-//
-// Se vigilan las dos cosas: que la fila del borrado permanente —la que
-// distingue Papelera de destrucción irreversible— siga dibujándose, y que la
-// última línea de verdad, la de Ctrl-C, entre en el cuadro. Añadir texto a
-// `HELP` sin mirar esta aserción es exactamente cómo se vuelve a empujar algo
-// fuera del cuadro.
-#[test]
-fn la_ayuda_cabe_entera_en_una_terminal_normal() {
-    let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
-    t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
-
-    let out = texto(&t);
-    assert!(out.contains("permanent deletion"), "se recortó la ayuda: {out}");
-    assert!(out.contains("^c"), "la última línea de la ayuda quedó fuera del cuadro: {out}");
+    let out = text(&t);
     assert!(
-        out.contains("quit from any mode"),
-        "la última línea de la ayuda quedó fuera del cuadro: {out}"
+        out.contains("… and 8 more"),
+        "it says how many are left out, it does not keep quiet about them: {out}"
     );
 }
 
-/// La ayuda es el único sitio donde se aprende que la barra de progreso no
-/// secuestra la aplicación: si esa línea desaparece, el arreglo existe pero
-/// nadie se entera.
+// The modal's height is computed over already-wrapped rows (what `Wrap` is
+// going to need), not over logical lines: if anyone goes back to the naive
+// formula (one row per body line), this assertion fails again, because the
+// border cuts off the end of the help —the "Quit" section, which is where it is
+// spelled out how to get out— even in an ordinary terminal.
+//
+// The arithmetic: four rows of the table graze the width of the box (fixed, it
+// does not depend on how wide the terminal is) and the usable interior —that
+// width minus the border and the padding— splits them in two, so the eleven
+// logical lines take up fifteen rows. The naive formula falls two short, and
+// the two it leaves out are precisely the last two: the "Quit" ones.
+//
+// Both things are watched over: that the row for permanent deletion —the one
+// that tells Trash apart from irreversible destruction— goes on being drawn,
+// and that the truly last line, the Ctrl-C one, fits inside the box. Adding
+// text to `HELP` without looking at this assertion is exactly how something
+// gets pushed out of the box again.
 #[test]
-fn la_ayuda_dice_que_se_puede_salir_con_una_operacion_en_curso() {
+fn the_help_fits_whole_in_a_normal_terminal() {
     let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
-    let out = texto(&t);
+    let out = text(&t);
+    assert!(out.contains("permanent deletion"), "the help got cut short: {out}");
+    assert!(out.contains("^c"), "the last line of the help fell outside the box: {out}");
+    assert!(
+        out.contains("quit from any mode"),
+        "the last line of the help fell outside the box: {out}"
+    );
+}
+
+/// The help is the only place where you learn that the progress bar does not
+/// hijack the application: if that line disappears, the fix exists but nobody
+/// finds out about it.
+#[test]
+fn the_help_says_you_can_quit_with_an_operation_in_progress() {
+    let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
+
+    let out = text(&t);
     assert!(out.contains("even with an operation in progress"), "{out}");
 }
 
-// Una terminal realmente angosta y baja no tiene sitio para el texto
-// completo: tiene que recortar sin entrar en pánico, no fingir que cabe.
+// A really narrow and short terminal has no room for the full text: it has to
+// clip without panicking, not pretend that it fits.
 #[test]
-fn la_ayuda_degrada_sin_panico_en_una_terminal_diminuta() {
+fn the_help_degrades_without_panicking_in_a_tiny_terminal() {
     let mut t = Terminal::new(TestBackend::new(20, 6)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
-    let out = texto(&t);
-    assert!(out.contains("Shortcuts"), "el título debe verse aunque el resto no quepa: {out}");
+    let out = text(&t);
+    assert!(
+        out.contains("Shortcuts"),
+        "the title has to show even if the rest does not fit: {out}"
+    );
 }
 
-// `total` se mide con `tree_bytes` antes de que la copia arranque; si un
-// archivo crece mientras tanto, `done` puede terminar superando a `total`.
-// Sin un tope, el porcentaje pasa de 100 y "░".repeat(40 - llenas) hace
-// panic por desbordamiento de `usize` en cuanto `done` supera a `total` en
-// más de un ~3 %.
+// `total` is measured with `tree_bytes` before the copy starts; if a file grows
+// in the meantime, `done` can end up exceeding `total`. Without a cap, the
+// percentage goes past 100 and "░".repeat(40 - filled) panics from `usize`
+// underflow as soon as `done` exceeds `total` by more than about 3%.
 #[test]
-fn el_progreso_no_entra_en_panico_si_done_supera_a_total() {
+fn the_progress_does_not_panic_if_done_exceeds_total() {
     let modal = Modal::Progress { label: "Copying".into(), done: 1050, total: 1000 };
     let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &modal)).unwrap();
 
-    let out = texto(&t);
-    assert!(out.contains("100%"), "el porcentaje se topa en 100, no sigue subiendo: {out}");
+    let out = text(&t);
+    assert!(out.contains("100%"), "the percentage caps at 100, it does not keep climbing: {out}");
 }

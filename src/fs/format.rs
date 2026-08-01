@@ -1,4 +1,4 @@
-//! Formateo de tamaños, fechas, permisos y rutas para la interfaz.
+//! Formatting of sizes, dates, permissions and paths for the interface.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -55,11 +55,11 @@ pub fn modified(t: Option<SystemTime>) -> String {
     };
     let zoned = ts.to_zoned(jiff::tz::TimeZone::system());
     let now = Zoned::now();
-    let dias = now.date().since(zoned.date()).map(|s| s.get_days()).unwrap_or(0);
-    match dias {
+    let days = now.date().since(zoned.date()).map(|s| s.get_days()).unwrap_or(0);
+    match days {
         0 => format!("today {}", zoned.strftime("%H:%M")),
         1 => format!("yesterday {}", zoned.strftime("%H:%M")),
-        2..=6 => format!("{dias} days ago"),
+        2..=6 => format!("{days} days ago"),
         _ => zoned.strftime("%d %b %Y").to_string(),
     }
 }
@@ -139,7 +139,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formatea_tamanos_con_una_decimal_solo_por_debajo_de_diez() {
+    fn formats_sizes_with_one_decimal_only_below_ten() {
         assert_eq!(size(0), "0 B");
         assert_eq!(size(82), "82 B");
         assert_eq!(size(1023), "1023 B");
@@ -150,21 +150,21 @@ mod tests {
     }
 
     #[test]
-    fn trunca_por_la_izquierda_respetando_el_ancho_visual() {
-        assert_eq!(truncate_left("/Users/juan/proyectos", 21), "/Users/juan/proyectos");
-        assert_eq!(truncate_left("/Users/juan/proyectos", 10), "…proyectos");
-        // Un CJK ocupa dos celdas: cuatro caracteres más la elipsis son nueve.
+    fn truncates_on_the_left_respecting_the_visual_width() {
+        assert_eq!(truncate_left("/Users/juan/projects", 20), "/Users/juan/projects");
+        assert_eq!(truncate_left("/Users/juan/projects", 9), "…projects");
+        // A CJK glyph takes up two cells: four characters plus the ellipsis are nine.
         assert_eq!(truncate_right("日本語のファイル.txt", 9), "日本語の…");
     }
 
     #[test]
-    fn formatea_permisos_unix() {
+    fn formats_unix_permissions() {
         assert_eq!(mode(0o100644), "rw-r--r--");
         assert_eq!(mode(0o040755), "rwxr-xr-x");
     }
 
     #[test]
-    fn el_estado_de_tamano_distingue_calculado_de_parcial_y_aproximado() {
+    fn the_size_state_tells_computed_from_partial_and_approximate() {
         assert_eq!(size_state(SizeState::Done { bytes: 82, approx: false }, 0), "82 B");
         assert_eq!(size_state(SizeState::Done { bytes: 82, approx: true }, 0), "~82 B");
         assert_eq!(size_state(SizeState::Partial(1024), 0), ">1.0 KB");

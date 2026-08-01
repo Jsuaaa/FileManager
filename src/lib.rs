@@ -1,9 +1,9 @@
-//! `fm`, gestor de archivos para terminal.
+//! `fm`, a terminal file manager.
 //!
-//! El binario vive en `src/main.rs` y no es más que el arranque de la
-//! terminal y el bucle de eventos; toda la lógica está aquí para que los
-//! tests de integración de `tests/` puedan construir un `App` de verdad,
-//! cosa que un crate solo-binario no permite.
+//! The binary lives in `src/main.rs` and is nothing more than the terminal
+//! start-up and the event loop; all the logic is here so that the integration
+//! tests in `tests/` can build a real `App`, something a binary-only crate
+//! does not allow.
 pub mod app;
 pub mod config;
 pub mod event;

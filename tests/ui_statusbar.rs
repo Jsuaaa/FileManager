@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 use fm::app::{App, Modal, Mode, Severity};
 
-fn texto(t: &Terminal<TestBackend>) -> String {
+fn text(t: &Terminal<TestBackend>) -> String {
     let buf = t.backend().buffer();
     let area = buf.area();
     (0..area.height)
@@ -17,7 +17,7 @@ fn texto(t: &Terminal<TestBackend>) -> String {
 }
 
 #[test]
-fn muestra_conteo_de_elementos_y_modo_de_orden() {
+fn shows_the_item_count_and_the_sort_mode() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
     fs::write(d.path().join("b.txt"), b"x").unwrap();
@@ -27,13 +27,13 @@ fn muestra_conteo_de_elementos_y_modo_de_orden() {
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
 
-    let out = texto(&t);
+    let out = text(&t);
     assert!(out.contains("2 items"), "{out}");
-    assert!(out.contains("name"), "el criterio de orden activo: {out}");
+    assert!(out.contains("name"), "the active sort criterion: {out}");
 }
 
 #[test]
-fn el_toast_reemplaza_los_atajos_mientras_esta_vivo() {
+fn the_toast_replaces_the_shortcuts_while_it_is_alive() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
 
@@ -43,15 +43,15 @@ fn el_toast_reemplaza_los_atajos_mientras_esta_vivo() {
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    assert!(texto(&t).contains("3 moved, 1 failed"));
+    assert!(text(&t).contains("3 moved, 1 failed"));
 }
 
-/// Mientras una operación de archivo está en curso no hay nada que confirmar
-/// ni cancelar (`Modal::Progress` no responde a `enter` ni a `esc`: ver
-/// `App::on_key_modal`), así que la pista de la barra de estado no puede
-/// seguir prometiendo lo que la propia tecla no hace.
+/// While a file operation is in progress there is nothing to confirm or to
+/// cancel (`Modal::Progress` answers neither `enter` nor `esc`: see
+/// `App::on_key_modal`), so the hint in the status bar cannot go on promising
+/// what the key itself does not do.
 #[test]
-fn durante_una_operacion_en_curso_no_promete_confirmar_ni_cancelar() {
+fn during_an_operation_in_progress_it_promises_neither_confirm_nor_cancel() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
 
@@ -61,19 +61,19 @@ fn durante_una_operacion_en_curso_no_promete_confirmar_ni_cancelar() {
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    let out = texto(&t);
-    assert!(!out.contains("confirm"), "no hay nada que confirmar todavía: {out}");
-    assert!(!out.contains("cancel"), "ni que cancelar: {out}");
+    let out = text(&t);
+    assert!(!out.contains("confirm"), "there is nothing to confirm yet: {out}");
+    assert!(!out.contains("cancel"), "nor anything to cancel: {out}");
 }
 
-/// La otra mitad de la pista anterior: lo que la barra no puede es callarse
-/// lo único que sí responde. Con la barra de progreso puesta la aplicación
-/// parece colgada, y quien no sabe que `q` sigue respondiendo mata el proceso
-/// desde otra terminal — que es exactamente lo que se arregló al permitir
-/// salir durante una operación. Decirlo solo en el README no sirve: nadie va
-/// a leerlo mientras mira una copia que no avanza.
+/// The other half of the previous hint: what the bar cannot do is keep quiet
+/// about the one thing that does answer. With the progress bar up the
+/// application looks hung, and whoever does not know that `q` still answers
+/// kills the process from another terminal — which is exactly what was fixed by
+/// allowing quitting during an operation. Saying it only in the README is no
+/// good: nobody is going to read it while staring at a copy that is not moving.
 #[test]
-fn durante_una_operacion_en_curso_dice_que_q_sale() {
+fn during_an_operation_in_progress_it_says_that_q_quits() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
 
@@ -87,18 +87,18 @@ fn durante_una_operacion_en_curso_dice_que_q_sale() {
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    let out = texto(&t);
-    assert!(out.contains("q quit"), "la barra tiene que decir que «q» sale: {out}");
+    let out = text(&t);
+    assert!(out.contains("q quit"), "the bar has to say that `q` quits: {out}");
 }
 
-/// Y la pista no puede quedarse a medio decir. Salir con una operación en
-/// curso mata el hilo en el acto: si estaba copiando entre volúmenes, en el
-/// destino queda un archivo truncado o una carpeta a medio copiar, porque la
-/// limpieza que normalmente los borra no llega a ejecutarse. Eso lo decide el
-/// usuario aquí, mirando la barra, no leyendo el README, así que la barra
-/// tiene que decirlo antes de que pulse la tecla.
+/// And the hint cannot stop halfway through. Quitting with an operation in
+/// progress kills the thread on the spot: if it was copying between volumes, a
+/// truncated file or a half-copied folder is left at the destination, because
+/// the cleanup that normally removes them never gets to run. That is decided by
+/// the user right here, looking at the bar, not reading the README, so the bar
+/// has to say it before they press the key.
 #[test]
-fn durante_una_operacion_en_curso_avisa_de_que_salir_deja_el_trabajo_a_medias() {
+fn during_an_operation_in_progress_it_warns_that_quitting_leaves_the_work_half_done() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
 
@@ -112,15 +112,15 @@ fn durante_una_operacion_en_curso_avisa_de_que_salir_deja_el_trabajo_a_medias() 
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    let out = texto(&t);
+    let out = text(&t);
     assert!(
         out.contains("half-done"),
-        "salir no es una parada limpia y la barra tiene que avisarlo: {out}"
+        "quitting is not a clean stop and the bar has to warn about it: {out}"
     );
 }
 
 #[test]
-fn indica_cuantos_hay_marcados() {
+fn it_says_how_many_are_marked() {
     let d = TempDir::new().unwrap();
     fs::write(d.path().join("a.txt"), b"x").unwrap();
 
@@ -130,5 +130,5 @@ fn indica_cuantos_hay_marcados() {
 
     let mut t = Terminal::new(TestBackend::new(100, 14)).unwrap();
     t.draw(|f| fm::ui::render(f, &mut app)).unwrap();
-    assert!(texto(&t).contains("1 marked"));
+    assert!(text(&t).contains("1 marked"));
 }

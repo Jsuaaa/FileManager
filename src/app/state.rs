@@ -1,10 +1,10 @@
-//! Los tipos que describen en qué está la aplicación: el modo, el diálogo
-//! abierto, lo cortado y lo que se está diciendo por pantalla.
+//! The types that describe what the application is up to: the mode, the open
+//! dialog, what has been cut and what is being said on screen.
 //!
-//! Están separados de `App` porque son el vocabulario compartido del módulo:
-//! `ui` los lee para dibujar y los tests los construyen a mano. `app` los
-//! reexporta, así que fuera se siguen viendo como `crate::app::Modal` y
-//! compañía.
+//! They are kept apart from `App` because they are the module's shared
+//! vocabulary: `ui` reads them in order to draw and the tests build them by
+//! hand. `app` re-exports them, so from the outside they are still seen as
+//! `crate::app::Modal` and company.
 
 use std::path::PathBuf;
 
@@ -47,10 +47,10 @@ pub enum Modal {
     },
     TypeToConfirm {
         title: String,
-        /// Igual que en `Confirm`: una línea por elemento con su nombre y su
-        /// peso. Sin esto el diálogo más destructivo de la aplicación pedía
-        /// consentimiento a ciegas cuando eran varios: el título solo decía
-        /// cuántos, nunca cuáles.
+        /// Same as in `Confirm`: one line per item with its name and its
+        /// size. Without this, the most destructive dialog in the application
+        /// asked for consent blindly whenever there were several of them: the
+        /// title only said how many, never which ones.
         body: Vec<String>,
         expected: String,
         buffer: String,

@@ -1,10 +1,10 @@
-//! Cálculo del peso recursivo de las carpetas en segundo plano.
+//! Recursive size of directories, computed in the background.
 //!
-//! El paralelismo es entre trabajos, no dentro de uno: un grupo pequeño de
-//! hilos (cuatro, `config::SIZE_WORKERS`) calcula carpetas distintas a la
-//! vez, y cada hilo recorre la suya secuencialmente con [`dir_size`]. Así
-//! `dir_size` es una función pura y testeable, y no se satura el disco
-//! externo con E/S aleatoria.
+//! The parallelism is between jobs, not inside one: a small pool of threads
+//! (four, `config::SIZE_WORKERS`) computes different directories at the same
+//! time, and each thread walks its own one sequentially with [`dir_size`].
+//! That way `dir_size` is a pure, testable function, and the external disk is
+//! not flooded with random I/O.
 //!
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,14 +23,14 @@ pub enum SizeState {
     Computing(u64),
     Done { bytes: u64, approx: bool },
     Partial(u64),
-    // Un cálculo fallido sin resultado parcial aprovechable. `format.rs` ya
-    // sabe pintarlo («—»), pero hoy nadie lo construye: `dir_size` degrada a
-    // `Done { approx: true }` en vez de rendirse.
+    // A failed computation with no usable partial result. `format.rs` already
+    // knows how to paint it ("—"), but nobody builds it today: `dir_size`
+    // degrades to `Done { approx: true }` instead of giving up.
     Failed,
 }
 
 impl SizeState {
-    /// Solo `Done`.
+    /// Only `Done`.
     pub fn bytes(self) -> Option<u64> {
         match self {
             SizeState::Done { bytes, .. } => Some(bytes),
@@ -61,27 +61,27 @@ fn mtime_of(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
-/// Guarda `state` en la caché salvo cuando hacerlo sería perder información:
-/// un estado sin bytes definitivos —`Partial`, `Computing`…— no reemplaza a un
-/// `Done` que todavía vale. Devuelve si llegó a escribir.
+/// Stores `state` in the cache except when doing so would mean losing
+/// information: a state with no definitive bytes —`Partial`, `Computing`…— does
+/// not replace a `Done` that is still good. Returns whether it did write.
 ///
-/// Es lo único que separa a un worker rezagado del peso ya calculado de una
-/// carpeta. Tras `bump_generation` la cola se vacía, así que la misma ruta
-/// puede volver a pedirse y terminar en otro hilo mientras el primero sigue
-/// recorriéndola; el primero despertaba luego, se veía cancelado y dejaba su
-/// parcial encima del resultado bueno, y la carpeta se quedaba enseñando
-/// «>890 MB» hasta que algo la invalidara.
+/// It is the only thing standing between a lagging worker and the size already
+/// computed for a directory. After `bump_generation` the queue is emptied, so
+/// the same path can be requested again and finish on another thread while the
+/// first one is still walking it; the first one would then wake up, see itself
+/// cancelled and leave its partial on top of the good result, and the directory
+/// was left showing ">890 MB" until something invalidated it.
 ///
-/// La condición mira también el mtime a propósito: la regla protege lo que
-/// sigue siendo válido, no lo caducado. Si la carpeta cambió desde que se
-/// calculó, el progreso de su recálculo sí tiene que poder verse.
-fn guardar(cache: &Mutex<HashMap<PathBuf, CacheEntry>>, path: &Path, state: SizeState) -> bool {
+/// The condition looks at the mtime as well, on purpose: the rule protects what
+/// is still valid, not what has gone stale. If the directory changed since it
+/// was computed, the progress of its recomputation does have to be visible.
+fn store(cache: &Mutex<HashMap<PathBuf, CacheEntry>>, path: &Path, state: SizeState) -> bool {
     let mtime = mtime_of(path);
     let mut cache = cache.lock().unwrap();
     if state.bytes().is_none()
-        && let Some(previo) = cache.get(path)
-        && previo.state.bytes().is_some()
-        && previo.mtime == mtime
+        && let Some(previous) = cache.get(path)
+        && previous.state.bytes().is_some()
+        && previous.mtime == mtime
     {
         return false;
     }
@@ -107,7 +107,7 @@ impl SizeService {
 
             thread::spawn(move || {
                 while let Ok(job) = rx_job.recv() {
-                    // El trabajo pudo quedar obsoleto mientras esperaba en la cola.
+                    // The job may have gone stale while it waited in the queue.
                     if generation.load(Ordering::Relaxed) != job.generation {
                         queued.lock().unwrap().remove(&job.path);
                         continue;
@@ -116,41 +116,41 @@ impl SizeService {
 
                     let cancel = {
                         let generation = Arc::clone(&generation);
-                        let mia = job.generation;
-                        move || generation.load(Ordering::Relaxed) != mia
+                        let mine = job.generation;
+                        move || generation.load(Ordering::Relaxed) != mine
                     };
 
-                    let mut ultimo_reporte = 0u64;
+                    let mut last_report = 0u64;
                     let (bytes, approx) = {
                         let tx = tx.clone();
                         let path = job.path.clone();
-                        let mut progress = |parcial: u64| {
-                            if parcial != ultimo_reporte {
-                                ultimo_reporte = parcial;
+                        let mut progress = |partial: u64| {
+                            if partial != last_report {
+                                last_report = partial;
                                 let _ = tx.send(AppEvent::Size {
                                     path: path.clone(),
-                                    state: SizeState::Computing(parcial),
+                                    state: SizeState::Computing(partial),
                                 });
                             }
                         };
                         dir_size(&job.path, &cancel, &mut progress)
                     };
 
-                    let cancelado = generation.load(Ordering::Relaxed) != job.generation;
-                    let state = if cancelado {
+                    let cancelled = generation.load(Ordering::Relaxed) != job.generation;
+                    let state = if cancelled {
                         SizeState::Partial(bytes)
                     } else {
                         SizeState::Done { bytes, approx }
                     };
 
-                    let escrito = guardar(&cache, &job.path, state);
+                    let written = store(&cache, &job.path, state);
                     queued.lock().unwrap().remove(&job.path);
                     active.fetch_sub(1, Ordering::Relaxed);
-                    // Lo que no se guarda tampoco se anuncia: `App` refleja en
-                    // la caché cada `AppEvent::Size` que recibe, así que
-                    // mandarlo volvería a meter por la puerta de atrás justo
-                    // el parcial que se acaba de descartar.
-                    if escrito {
+                    // What is not stored is not announced either: `App` mirrors
+                    // in the cache every `AppEvent::Size` it receives, so
+                    // sending it would let back in through the back door the
+                    // very partial that has just been discarded.
+                    if written {
                         let _ = tx.send(AppEvent::Size { path: job.path, state });
                     }
                 }
@@ -160,16 +160,16 @@ impl SizeService {
         SizeService { tx_job, cache, queued, generation, active }
     }
 
-    /// Encola solo lo que hace falta: lo ya calculado y vigente se salta, y lo
-    /// que ya está en cola no se duplica.
+    /// Queues only what is needed: whatever is already computed and still valid
+    /// is skipped, and whatever is already queued is not duplicated.
     pub fn request(&self, paths: &[PathBuf]) {
         let generation = self.generation.load(Ordering::Relaxed);
         for path in paths {
             {
                 let cache = self.cache.lock().unwrap();
                 if let Some(entry) = cache.get(path) {
-                    let vigente = entry.mtime == mtime_of(path);
-                    if vigente && matches!(entry.state, SizeState::Done { .. }) {
+                    let fresh = entry.mtime == mtime_of(path);
+                    if fresh && matches!(entry.state, SizeState::Done { .. }) {
                         continue;
                     }
                 }
@@ -181,8 +181,8 @@ impl SizeService {
         }
     }
 
-    /// Invalida todo el trabajo en vuelo. Se llama al cambiar de directorio
-    /// para que un escaneo enorme no siga machacando el disco.
+    /// Invalidates all the work in flight. It is called when changing directory
+    /// so that a huge scan does not keep hammering the disk.
     pub fn bump_generation(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.queued.lock().unwrap().clear();
@@ -197,21 +197,21 @@ impl SizeService {
             .unwrap_or(SizeState::Pending)
     }
 
-    /// Los workers solo cachean el resultado final; el progreso parcial que
-    /// llega por `AppEvent::Size` lo guarda aquí el bucle de la aplicación.
-    /// Rige la misma regla que para los workers (ver [`guardar`]): un estado
-    /// sin bytes definitivos no reemplaza a un `Done` que sigue valiendo.
+    /// The workers only cache the final result; the partial progress that
+    /// arrives through `AppEvent::Size` is stored here by the application loop.
+    /// The same rule as for the workers applies (see [`store`]): a state with no
+    /// definitive bytes does not replace a `Done` that is still good.
     pub fn set(&self, path: &Path, state: SizeState) {
-        guardar(&self.cache, path, state);
+        store(&self.cache, path, state);
     }
 
-    /// Lo llama `R` (refrescar) y, tras mover/borrar/copiar, las operaciones
-    /// de archivo (tarea 14), para que el peso de las carpetas afectadas se
-    /// recalcule en vez de quedarse con un valor obsoleto.
+    /// Called by `R` (refresh) and, after moving/deleting/copying, by the file
+    /// operations (task 14), so that the size of the affected directories is
+    /// recomputed instead of staying at a stale value.
     pub fn invalidate(&self, path: &Path) {
         let mut cache = self.cache.lock().unwrap();
         cache.remove(path);
-        // El peso de los ancestros ya no es válido si cambió un descendiente.
+        // The size of the ancestors is no longer valid if a descendant changed.
         let mut cursor = path.parent();
         while let Some(p) = cursor {
             cache.remove(p);
@@ -219,16 +219,16 @@ impl SizeService {
         }
     }
 
-    /// Sin llamador todavía: lo leerá la barra de estado (tarea 11) para
-    /// mostrar cuántos cálculos siguen en vuelo.
+    /// No caller yet: the status bar (task 11) will read it to show how many
+    /// computations are still in flight.
     pub fn active_jobs(&self) -> usize {
         self.active.load(Ordering::Relaxed)
     }
 }
 
-/// Recorre `root` sumando el tamaño lógico de los archivos.
-/// Devuelve `(bytes, approx)`; `approx` es true si hubo algo ilegible.
-/// Consulta `cancel()` periódicamente y aborta devolviendo lo acumulado.
+/// Walks `root` adding up the logical size of the files.
+/// Returns `(bytes, approx)`; `approx` is true if something was unreadable.
+/// Checks `cancel()` periodically and aborts, returning what it has added up.
 pub fn dir_size(
     root: &Path,
     cancel: &dyn Fn() -> bool,
@@ -237,12 +237,12 @@ pub fn dir_size(
     let mut total = 0u64;
     let mut approx = false;
     let mut stack = vec![root.to_path_buf()];
-    let mut contador = 0usize;
-    let mut ultimo = Instant::now();
+    let mut counter = 0usize;
+    let mut last = Instant::now();
 
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
-            // Sin permiso de lectura: se omite y el total queda marcado.
+            // No read permission: it is skipped and the total is marked.
             approx = true;
             continue;
         };
@@ -252,7 +252,7 @@ pub fn dir_size(
                 approx = true;
                 continue;
             };
-            // DirEntry::metadata no sigue enlaces: así no hay ciclos.
+            // DirEntry::metadata does not follow links: no cycles that way.
             let Ok(md) = e.metadata() else {
                 approx = true;
                 continue;
@@ -266,14 +266,14 @@ pub fn dir_size(
                 total += md.len();
             }
 
-            contador += 1;
-            if contador.is_multiple_of(512) {
+            counter += 1;
+            if counter.is_multiple_of(512) {
                 if cancel() {
                     return (total, approx);
                 }
-                if ultimo.elapsed().as_millis() >= 100 {
+                if last.elapsed().as_millis() >= 100 {
                     progress(total);
-                    ultimo = Instant::now();
+                    last = Instant::now();
                 }
             }
         }
@@ -289,135 +289,136 @@ mod tests {
     use tempfile::TempDir;
     use super::*;
 
-    fn arbol() -> TempDir {
+    fn tree() -> TempDir {
         let d = TempDir::new().unwrap();
         fs::create_dir_all(d.path().join("a/b")).unwrap();
-        fs::write(d.path().join("raiz.bin"), vec![0u8; 1000]).unwrap();
-        fs::write(d.path().join("a/uno.bin"), vec![0u8; 2000]).unwrap();
-        fs::write(d.path().join("a/b/dos.bin"), vec![0u8; 3000]).unwrap();
+        fs::write(d.path().join("root.bin"), vec![0u8; 1000]).unwrap();
+        fs::write(d.path().join("a/one.bin"), vec![0u8; 2000]).unwrap();
+        fs::write(d.path().join("a/b/two.bin"), vec![0u8; 3000]).unwrap();
         d
     }
 
     #[test]
-    fn suma_el_arbol_completo() {
-        let d = arbol();
+    fn adds_up_the_whole_tree() {
+        let d = tree();
         let (bytes, approx) = dir_size(d.path(), &|| false, &mut |_| {});
         assert_eq!(bytes, 6000);
         assert!(!approx);
     }
 
     #[test]
-    fn no_sigue_enlaces_simbolicos_y_evita_los_ciclos() {
-        let d = arbol();
-        // Un enlace al propio directorio colgaría un recorrido que lo siguiera.
-        std::os::unix::fs::symlink(d.path(), d.path().join("bucle")).unwrap();
+    fn does_not_follow_symlinks_and_avoids_cycles() {
+        let d = tree();
+        // A link to the directory itself would hang a walk that followed it.
+        std::os::unix::fs::symlink(d.path(), d.path().join("loop")).unwrap();
         let (bytes, _) = dir_size(d.path(), &|| false, &mut |_| {});
         assert_eq!(bytes, 6000);
     }
 
     #[test]
-    fn la_cancelacion_aborta_el_recorrido_de_verdad() {
-        // El chequeo de cancelación ocurre cada 512 entradas, así que un árbol
-        // pequeño no lo alcanza nunca y el test pasaría sin ejercer nada.
+    fn cancelling_really_does_abort_the_walk() {
+        // The cancellation check happens every 512 entries, so a small tree
+        // never reaches it and the test would pass without exercising anything.
         let d = TempDir::new().unwrap();
         for i in 0..1200 {
             fs::write(d.path().join(format!("f{i:04}.bin")), vec![0u8; 1000]).unwrap();
         }
 
-        let (completo, _) = dir_size(d.path(), &|| false, &mut |_| {});
-        assert_eq!(completo, 1_200_000);
+        let (full, _) = dir_size(d.path(), &|| false, &mut |_| {});
+        assert_eq!(full, 1_200_000);
 
-        let (parcial, _) = dir_size(d.path(), &|| true, &mut |_| {});
-        assert!(parcial < completo, "cancelar tiene que truncar el recorrido");
-        assert_eq!(parcial, 512_000, "aborta en el primer chequeo, a las 512 entradas");
+        let (partial, _) = dir_size(d.path(), &|| true, &mut |_| {});
+        assert!(partial < full, "cancelling has to cut the walk short");
+        assert_eq!(partial, 512_000, "it aborts at the first check, at 512 entries");
     }
 
     #[test]
-    fn reporta_progreso_al_menos_una_vez() {
-        let d = arbol();
-        let mut avisos = 0;
-        dir_size(d.path(), &|| false, &mut |_| avisos += 1);
-        assert!(avisos >= 1);
+    fn reports_progress_at_least_once() {
+        let d = tree();
+        let mut reports = 0;
+        dir_size(d.path(), &|| false, &mut |_| reports += 1);
+        assert!(reports >= 1);
     }
 
     #[test]
-    // El anidado if-let / if es el de la tarea tal cual; clippy preferiría
-    // fusionarlos con un `&&`, pero eso reescribiría el test dado en el brief.
+    // The nested if-let / if is the one from the task, exactly as given; clippy
+    // would rather merge them with an `&&`, but that would rewrite the test
+    // handed down in the brief.
     #[allow(clippy::collapsible_if)]
-    fn el_servicio_calcula_y_cachea() {
-        let d = arbol();
+    fn the_service_computes_and_caches() {
+        let d = tree();
         let (tx, rx) = crossbeam_channel::unbounded();
         let svc = SizeService::new(2, tx);
         svc.request(&[d.path().join("a")]);
 
-        // Esperamos al Done sin dormir a ciegas.
-        let esperado = d.path().join("a");
-        let mut visto = None;
+        // We wait for the Done without sleeping blindly.
+        let expected = d.path().join("a");
+        let mut seen = None;
         for _ in 0..200 {
             if let Ok(crate::event::AppEvent::Size { path, state }) =
                 rx.recv_timeout(std::time::Duration::from_millis(50))
             {
-                if path == esperado && matches!(state, SizeState::Done { .. }) {
-                    visto = Some(state);
+                if path == expected && matches!(state, SizeState::Done { .. }) {
+                    seen = Some(state);
                     break;
                 }
             }
         }
-        assert_eq!(visto, Some(SizeState::Done { bytes: 5000, approx: false }));
-        assert_eq!(svc.get(&esperado), SizeState::Done { bytes: 5000, approx: false });
+        assert_eq!(seen, Some(SizeState::Done { bytes: 5000, approx: false }));
+        assert_eq!(svc.get(&expected), SizeState::Done { bytes: 5000, approx: false });
     }
 
-    /// Un worker al que le cambiaron la generación por debajo termina su
-    /// recorrido a medias y se dispone a guardar un `Partial`. Para entonces
-    /// la misma carpeta puede haberse vuelto a encolar y haber terminado en
-    /// otro hilo: su parcial no puede pisar el resultado bueno, o la carpeta
-    /// se queda enseñando «>890 MB» hasta que algo la invalide.
+    /// A worker whose generation was changed underneath it finishes its walk
+    /// half done and gets ready to store a `Partial`. By then the same directory
+    /// may have been queued again and finished on another thread: its partial
+    /// must not step on the good result, or the directory is left showing
+    /// ">890 MB" until something invalidates it.
     #[test]
-    fn un_worker_cancelado_no_pisa_el_resultado_ya_terminado() {
-        // Bastantes archivos para que el recorrido siga en marcha mientras el
-        // test hace su parte: con un árbol pequeño terminaría antes y no
-        // habría carrera que ejercer.
+    fn a_cancelled_worker_does_not_step_on_the_already_finished_result() {
+        // Enough files for the walk to still be running while the test does its
+        // part: with a small tree it would finish first and there would be no
+        // race to exercise.
         let d = TempDir::new().unwrap();
         for i in 0..20_000 {
             fs::write(d.path().join(format!("f{i:05}")), b"x").unwrap();
         }
         let (tx, _rx) = crossbeam_channel::unbounded();
         let svc = SizeService::new(1, tx);
-        let raiz = d.path().to_path_buf();
+        let root = d.path().to_path_buf();
 
-        svc.request(std::slice::from_ref(&raiz));
-        // Hasta que el worker no está dentro del recorrido no hay nada que
-        // adelantar: `active_jobs` sube justo antes de empezar a recorrer.
-        let arranque = Instant::now();
+        svc.request(std::slice::from_ref(&root));
+        // Until the worker is inside the walk there is nothing to get ahead of:
+        // `active_jobs` goes up right before the walking begins.
+        let started = Instant::now();
         while svc.active_jobs() == 0 {
-            assert!(arranque.elapsed() < std::time::Duration::from_secs(5), "el worker no arrancó");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the worker never started");
             thread::sleep(std::time::Duration::from_millis(1));
         }
 
-        // Lo que haría la aplicación con el `Done` fresco de un segundo
-        // worker, mientras el primero sigue recorriendo…
-        svc.set(&raiz, SizeState::Done { bytes: 4_242, approx: false });
-        // …y lo que deja obsoleto al primero.
+        // What the application would do with the fresh `Done` of a second
+        // worker, while the first one is still walking…
+        svc.set(&root, SizeState::Done { bytes: 4_242, approx: false });
+        // …and what leaves the first one stale.
         svc.bump_generation();
 
-        let fin = Instant::now();
+        let end = Instant::now();
         while svc.active_jobs() > 0 {
-            assert!(fin.elapsed() < std::time::Duration::from_secs(10), "el worker no terminó");
+            assert!(end.elapsed() < std::time::Duration::from_secs(10), "the worker never finished");
             thread::sleep(std::time::Duration::from_millis(1));
         }
 
         assert_eq!(
-            svc.get(&raiz),
+            svc.get(&root),
             SizeState::Done { bytes: 4_242, approx: false },
-            "el parcial del worker cancelado no puede pisar el resultado bueno"
+            "the partial of the cancelled worker must not step on the good result"
         );
     }
 
-    /// La misma regla, sin carrera: lo que no trae bytes definitivos no
-    /// reemplaza a lo que sí. Vale para el parcial de un worker rezagado y
-    /// para el progreso que `App` refleja en la caché.
+    /// The same rule, without the race: what carries no definitive bytes does
+    /// not replace what does. It holds for the partial of a lagging worker and
+    /// for the progress that `App` mirrors in the cache.
     #[test]
-    fn ni_un_parcial_ni_un_progreso_reemplazan_a_un_resultado_valido() {
+    fn neither_a_partial_nor_a_progress_replaces_a_valid_result() {
         let d = TempDir::new().unwrap();
         let (tx, _rx) = crossbeam_channel::unbounded();
         let svc = SizeService::new(1, tx);
@@ -429,45 +430,45 @@ mod tests {
         svc.set(&p, SizeState::Computing(7));
         assert_eq!(svc.get(&p), SizeState::Done { bytes: 1_000, approx: false });
 
-        // Pero un resultado nuevo sí manda sobre el viejo.
+        // But a new result does win over the old one.
         svc.set(&p, SizeState::Done { bytes: 2_000, approx: false });
         assert_eq!(svc.get(&p), SizeState::Done { bytes: 2_000, approx: false });
     }
 
-    /// El contrapeso: la regla protege lo válido, no lo caducado. Si la
-    /// carpeta cambió desde que se calculó, el progreso del recálculo tiene
-    /// que poder verse.
+    /// The counterweight: the rule protects what is valid, not what has gone
+    /// stale. If the directory changed since it was computed, the progress of
+    /// the recomputation has to be visible.
     #[test]
-    fn un_progreso_si_reemplaza_a_un_resultado_ya_caducado() {
+    fn a_progress_does_replace_an_already_stale_result() {
         let d = TempDir::new().unwrap();
         let (tx, _rx) = crossbeam_channel::unbounded();
         let svc = SizeService::new(1, tx);
         let p = d.path().to_path_buf();
 
         svc.set(&p, SizeState::Done { bytes: 1_000, approx: false });
-        // Tocar la carpeta mueve su mtime: lo cacheado deja de valer.
+        // Touching the directory moves its mtime: what is cached stops being good.
         thread::sleep(std::time::Duration::from_millis(20));
-        fs::write(p.join("nuevo.bin"), b"x").unwrap();
+        fs::write(p.join("new.bin"), b"x").unwrap();
         assert_ne!(mtime_of(&p), None);
 
         svc.set(&p, SizeState::Computing(7));
         assert_eq!(
             svc.get(&p),
             SizeState::Computing(7),
-            "un peso caducado no puede blindarse contra el recálculo"
+            "a stale size must not be able to shield itself from the recomputation"
         );
     }
 
     #[test]
-    fn invalidar_borra_la_entrada_y_sus_ancestros() {
+    fn invalidating_removes_the_entry_and_its_ancestors() {
         let (tx, _rx) = crossbeam_channel::unbounded();
         let svc = SizeService::new(1, tx);
-        let raiz = std::path::PathBuf::from("/tmp/x");
-        let hoja = std::path::PathBuf::from("/tmp/x/y/z");
-        svc.set(&raiz, SizeState::Done { bytes: 1, approx: false });
-        svc.set(&hoja, SizeState::Done { bytes: 2, approx: false });
-        svc.invalidate(&hoja);
-        assert_eq!(svc.get(&hoja), SizeState::Pending);
-        assert_eq!(svc.get(&raiz), SizeState::Pending, "el ancestro también se invalida");
+        let root = std::path::PathBuf::from("/tmp/x");
+        let leaf = std::path::PathBuf::from("/tmp/x/y/z");
+        svc.set(&root, SizeState::Done { bytes: 1, approx: false });
+        svc.set(&leaf, SizeState::Done { bytes: 2, approx: false });
+        svc.invalidate(&leaf);
+        assert_eq!(svc.get(&leaf), SizeState::Pending);
+        assert_eq!(svc.get(&root), SizeState::Pending, "the ancestor is invalidated too");
     }
 }
