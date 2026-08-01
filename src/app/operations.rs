@@ -184,6 +184,11 @@ impl App {
             // Unreachable: a `Create` is only built by `ask_create`, and
             // always inside an `Input`, which does carry text.
             (PendingAction::Create(_), None) => {}
+            (PendingAction::CreateDir(dir), Some(name)) => {
+                let _ = (dir, name);
+                todo!("`A` gets wired up in wave C")
+            }
+            (PendingAction::CreateDir(_), None) => {}
             (PendingAction::Trash(items), _) => {
                 let n = items.len();
                 self.spawn_op(

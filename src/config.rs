@@ -140,6 +140,15 @@ pub const SIZE_MARGIN: usize = 10;
 pub const NEW_FILE_EXTENSIONS: [&str; 12] =
     ["md", "txt", "rs", "toml", "json", "yaml", "sh", "py", "js", "ts", "html", "css"];
 
+// --- Claude Code ------------------------------------------------------------
+
+/// What the terminal tab opened by `C` runs. It is a constant and not a hard
+/// coded string in the key map for the same reason as everything else here: it
+/// is a decision. `FM_CLAUDE` overrides it, which is what lets anyone who wants
+/// `claude --continue`, a wrapper or a different tool entirely have it without
+/// touching the code.
+pub const CLAUDE_COMMAND: &str = "claude";
+
 // --- Image preview ----------------------------------------------------------
 
 /// Which extensions are previewed as an image instead of as metadata.

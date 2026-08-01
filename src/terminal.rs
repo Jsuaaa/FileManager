@@ -155,6 +155,28 @@ fn custom(command: &str, folder: String) -> (String, Vec<String>) {
     (program, args)
 }
 
+/// What came of asking for a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    /// The tab opened, and the command —if there was one— went with it.
+    Ran,
+    /// The tab opened, but there was nowhere to put the command: an
+    /// `FM_TERMINAL` without `{cmd}` says where the folder goes and nothing
+    /// else. It is not a failure —the tab is there— but it cannot be silent
+    /// either: whoever pressed the key is waiting for a session that never
+    /// started.
+    WithoutCommand,
+}
+
+/// Opens a terminal tab on `dir` and runs `run` in it, if there is anything to
+/// run. Returns the reason on failure so the caller can put it in a toast: not
+/// being able to open a terminal is an inconvenience, never a reason to take
+/// down a file manager.
+pub fn run_here(dir: &Path, run: Option<&str>) -> Result<Opened, String> {
+    let _ = (dir, run);
+    todo!("wave B fills this in")
+}
+
 /// Opens a terminal tab on `dir`. Returns the reason on failure so the caller
 /// can put it in a toast: not being able to open a terminal is an
 /// inconvenience, never a reason to take down a file manager.

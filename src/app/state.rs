@@ -30,6 +30,12 @@ pub enum PendingAction {
     /// buffer holds. A trailing `/` is what asks for a folder instead of a
     /// file, and any separators in between are folders to create on the way.
     Create(PathBuf),
+    /// Create a folder inside this one; the name is what the dialog's buffer
+    /// holds, and any separators in it are folders to create on the way. It is
+    /// a variant of its own and not a flag inside `Create` so that the `Tab`
+    /// that cycles extensions stays tied to `Create`: offering ".md" in a
+    /// dialog that only makes folders is not what anybody was asking for.
+    CreateDir(PathBuf),
     Paste { items: Vec<PathBuf>, dest: PathBuf },
     Trash(Vec<PathBuf>),
     DeletePermanent(Vec<PathBuf>),
