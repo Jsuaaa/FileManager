@@ -409,12 +409,12 @@ fn the_new_folder_dialog_makes_the_folders_on_the_way() {
     let (mut app, _rx) = app_in(d.path());
 
     app.on_event(shift('A'));
-    type_text(&mut app, "docs/2026/enero");
+    type_text(&mut app, "docs/2026/january");
     app.on_event(special(KeyCode::Enter));
 
-    assert!(d.path().join("docs/2026/enero").is_dir(), "the three of them, in a single keypress");
+    assert!(d.path().join("docs/2026/january").is_dir(), "the three of them, in a single keypress");
     assert_eq!(app.selected().unwrap().name, "docs", "the cursor lands on what can be seen");
-    assert_eq!(toast_text(&app), "Created \"docs/2026/enero/\"");
+    assert_eq!(toast_text(&app), "Created \"docs/2026/january/\"");
 }
 
 /// `Tab` picks extensions in the dialog that makes files and only in it:

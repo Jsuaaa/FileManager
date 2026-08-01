@@ -84,10 +84,10 @@ glifo: así se ve correcto en cualquier fuente, sin configuración previa. Con
 Markdown, imágenes, comprimidos) usan los glifos de Nerd Fonts, así que hace
 falta tener una instalada y seleccionada en la terminal.
 
-Dos variables de entorno gobiernan lo que depende de qué terminal estés
-usando: `FM_TERMINAL` dice cómo abrir una pestaña nueva y
-`FM_IMAGE_PROTOCOL` cómo dibujar una imagen. `fm --help` las resume, y más
-abajo se explica qué resuelve cada una.
+Tres variables de entorno gobiernan lo que depende de qué terminal estés
+usando: `FM_TERMINAL` dice cómo abrir una pestaña nueva, `FM_CLAUDE` qué
+comando arranca en ella y `FM_IMAGE_PROTOCOL` cómo dibujar una imagen.
+`fm --help` las resume, y más abajo se explica qué resuelve cada una.
 
 Dentro de la aplicación, `?` abre en cualquier momento la lista completa de
 atajos: seis secciones con nombre —moverse, archivos, buscar, marcar, vista
@@ -163,9 +163,38 @@ el cursor justo antes del punto, que es donde se sigue escribiendo el
 nombre. Es elegir la extensión sin salir del diálogo, sin un segundo menú y
 sin acordarse de cómo se escribía.
 
-## Una terminal en la carpeta que estás mirando
+`A` es el mismo diálogo, pero titulado «New folder» y decidido de antemano:
+lo que escribas será una carpeta, con barra final o sin ella. Sigue creando
+los directorios intermedios, así que `docs/2026/enero` deja el árbol entero
+hecho de una pulsación. Y `Tab` no hace nada aquí: ciclar extensiones tiene
+sentido cuando se está nombrando un archivo, y ofrecer `.md` para una
+carpeta no es lo que nadie pidió al pulsarlo.
 
-`t` abre una pestaña de terminal en la carpeta de la columna central. Con
+## Copiar al portapapeles del sistema
+
+`y` copia lo marcado —o lo que esté bajo el cursor si no hay marcas— al
+portapapeles del sistema, **exactamente como un ⌘C de Finder**. Después,
+⌘V pega el archivo donde quieras: como adjunto en el navegador, en Slack o
+en un correo, o como archivo en el propio Finder. Vale para cualquier cosa,
+un PDF, una imagen, un SVG o un `.txt`, porque lo que se copia es el archivo
+y no su contenido. Las marcas no se limpian: copiar no consume nada, a
+diferencia de cortar.
+
+Debajo hay AppKit y no `osascript`, y esa fue una decisión medida: el
+`set the clipboard to POSIX file …` de AppleScript no sabe llevar más de un
+archivo —una lista sale como un tipo opaco que nadie sabe pegar—. Lo que se
+escribe son los mismos tipos que deja Finder, que es lo que hace que el
+pegado funcione en todas partes.
+
+Un archivo que ya no esté en el disco se queda fuera y el aviso lo cuenta
+(«2 copied to the clipboard, 1 no longer on disk»): el listado en pantalla
+puede estar desactualizado, y poner en el portapapeles una ruta que no lleva
+a ninguna parte falla más tarde y lejos de aquí.
+
+## Una terminal en la carpeta que estás mirando (y Claude Code en ella)
+
+`t` abre una pestaña de terminal en la carpeta de la columna central, y `C`
+abre esa misma pestaña con **Claude Code** ya arrancando dentro. Con
 Ghostty se hace por AppleScript, que es lo único que consigue una pestaña
 **en la ventana que ya está abierta**: `open -a Ghostty <dir>` se limita a
 traer la aplicación al frente, y `ghostty +new-window` contesta que no está
@@ -178,21 +207,37 @@ iTerm2 y Terminal.app se reconocen por el mismo camino, leyendo
 pestañas solo se alcanzan mandando pulsaciones por System Events, que exige
 permiso de accesibilidad para algo que nadie ha pedido.
 
+El comando de `C` **no reemplaza a la shell, se escribe en ella**. La
+diferencia importa: arrancado como programa en lugar de la shell, `claude` no
+heredaría el `PATH` de tu configuración —si el binario vive en
+`~/.local/bin`, la pestaña se cerraría sin ejecutar nada— y al salir de la
+sesión no quedaría una shell detrás. Escrito en la shell de siempre, la
+pestaña sigue ahí cuando cierras Claude, en la carpeta correcta y lista para
+seguir. `FM_CLAUDE` cambia ese comando: `claude --continue` para retomar la
+última sesión, o cualquier otra cosa.
+
 Para cualquier otra terminal —y para mandar sobre esa detección— está
 `FM_TERMINAL`, que acepta el comando entero con `{}` en el sitio donde va la
-carpeta:
+carpeta y, si quieres que `C` también funcione, `{cmd}` donde va el comando:
 
 ```sh
-FM_TERMINAL='wezterm start --cwd {}' fm
+FM_TERMINAL='wezterm start --cwd {}' fm                  # t sí, C abre la pestaña sin arrancar nada
+FM_TERMINAL='wezterm start --cwd {} -- zsh -ic {cmd}' fm # las dos
 ```
 
 No hay ninguna shell de por medio: el comando se parte por espacios y la
 carpeta ocupa un único argumento —también escrita pegada, como `--cwd={}`—,
 así que una ruta con espacios, comillas o `&` llega entera e inerte. Un
-comando sin `{}` recibe la carpeta al final. Y si no se reconoce la terminal,
-`fm` lo dice en un aviso que nombra `FM_TERMINAL` y sigue funcionando: no
-poder abrir una pestaña es una molestia, nunca un motivo para tumbar un gestor
-de archivos.
+comando sin `{}` recibe la carpeta al final. Conviene poner `{cmd}` al final
+de la plantilla: cuando se pulsa `t` no hay nada que ejecutar, y entonces la
+palabra que lo llevaba desaparece entera —dejar un `""` suelto sería pedirle
+al emulador que ejecute un programa sin nombre—, así que un `-e {cmd}` se
+queda con el `-e` colgando. Si la plantilla no trae `{cmd}`, `C` abre la
+pestaña igual y avisa de que el comando no llegó a ejecutarse: quedarse
+callado dejaría esperando una sesión que nunca arrancó. Y si no se reconoce la
+terminal, `fm` lo dice en un aviso que nombra `FM_TERMINAL` y sigue
+funcionando: no poder abrir una pestaña es una molestia, nunca un motivo para
+tumbar un gestor de archivos.
 
 ## Atajos de teclado
 
@@ -216,7 +261,9 @@ Ctrl+x).
 | Tecla | Acción |
 |---|---|
 | `a` | crear un archivo o una carpeta (`Tab` cicla las extensiones) |
+| `A` | crear una carpeta, con los directorios intermedios que falten |
 | `r` | renombrar |
+| `y` | copiar al portapapeles del sistema, para pegarlo con ⌘V donde sea |
 | `x` | cortar (marca el origen; no toca el disco todavía) |
 | `p` | pegar en la carpeta actual |
 | `d` | mover a la Papelera |
@@ -252,14 +299,16 @@ Ctrl+x).
 | Tecla | Acción |
 |---|---|
 | `t` | abrir una pestaña de terminal en esta carpeta |
+| `C` | abrir una pestaña de terminal con Claude Code en esta carpeta |
 | `?` | abrir esta ayuda |
 | `q` `^c` | salir; `q` responde también con una operación en curso |
 
-Las cinco operaciones que tocan el disco —crear, renombrar, pegar, Papelera
-y borrado para siempre— pasan antes por un diálogo, y `Esc` lo cierra sin
-ejecutar nada. Cuatro de esos diálogos dicen qué se va a hacer y con qué
-elementos; el de crear pide el nombre, que es la única información que
-falta. El borrado para siempre es el único que no se confirma con una tecla:
+Todo lo que toca el disco —crear un archivo, crear una carpeta, renombrar,
+pegar, Papelera y borrado para siempre— pasa antes por un diálogo, y `Esc` lo
+cierra sin ejecutar nada. Cuatro de esos diálogos dicen qué se va a hacer y
+con qué elementos; los dos de crear piden el nombre, que es la única
+información que falta. `y` no pasa por ninguno, y no es una excepción: copiar
+al portapapeles deja el disco exactamente como estaba. El borrado para siempre es el único que no se confirma con una tecla:
 hay que escribir el nombre exacto del elemento (o la palabra «delete» si son
 varios), y el diálogo lista cada nombre con su peso antes de pedirlo.
 
@@ -313,6 +362,14 @@ aplicación no atiende el teclado. Llevar la decodificación a un hilo
 trabajador, con el mismo patrón de generación y cancelación que ya usa el
 cálculo de pesos, es una tarea propia y no un retoque: por eso está anotada
 y no hecha.
+
+**El portapapeles es solo de macOS.** `y` habla con `NSPasteboard`, que es
+AppKit; en cualquier otro sistema la tecla contesta que ahí no hay
+portapapeles al que escribir y no hace nada más. El resto de `fm` compila
+igual: las dependencias de AppKit están declaradas solo para macOS. Lo que
+falta para Linux es una implementación con `wl-copy` o `xclip`, que además de
+otra API es otro modelo —en X11 el portapapeles muere con el proceso que lo
+llenó—, así que es una tarea propia y no un `#[cfg]` más.
 
 **Los SVG se ven sin su texto.** `resvg` se compila aquí sin soporte de
 texto, y a propósito: activarlo obliga a cargar las fuentes del sistema, y

@@ -24,25 +24,35 @@
   "waves": [
     {
       "id": "A",
-      "tasks": [1],
+      "tasks": [
+        1
+      ],
       "parallel": false,
       "note": "Andamiaje. Lo hace el orquestador para que la ola B no comparta ni un archivo."
     },
     {
       "id": "B",
-      "tasks": [2, 3],
+      "tasks": [
+        2,
+        3
+      ],
       "parallel": true,
       "note": "Los dos módulos de sistema: portapapeles y terminal. Archivos disjuntos, worktrees separados."
     },
     {
       "id": "C",
-      "tasks": [4, 5],
+      "tasks": [
+        4,
+        5
+      ],
       "parallel": true,
       "note": "Las teclas y el cuadro de atajos. Dependen de que B haya rellenado las firmas."
     },
     {
       "id": "D",
-      "tasks": [6],
+      "tasks": [
+        6
+      ],
       "parallel": false,
       "note": "--help, documentación, end-to-end sobre el binario de release y cierre."
     }
@@ -55,10 +65,12 @@
       "parallel": false,
       "depends_on": [],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "owner": "orquestador",
       "files": {
-        "create": ["src/pasteboard.rs"],
+        "create": [
+          "src/pasteboard.rs"
+        ],
         "modify": [
           "Cargo.toml",
           "src/lib.rs",
@@ -79,19 +91,28 @@
         "src/pasteboard.rs: doc-comment de módulo y firma de `copy_files` con todo!().",
         "Al terminar, cargo test y cargo clippy --all-targets -- -D warnings siguen en verde."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 2,
       "title": "Copiar archivos al portapapeles del sistema",
       "wave": "B",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [
+        1
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "create": ["tests/pasteboard.rs"],
-        "modify": ["src/pasteboard.rs"]
+        "create": [
+          "tests/pasteboard.rs"
+        ],
+        "modify": [
+          "src/pasteboard.rs"
+        ]
       },
       "produces": "`pasteboard::copy_files` funcionando y probado de verdad: los tests escriben en un NSPasteboard con nombre único y leen de vuelta lo escrito.",
       "detalle": [
@@ -104,18 +125,27 @@
         "Verifica por mutación al menos el test de los tipos: si escribes texto plano en vez de URLs, tiene que fallar.",
         "NO toques ningún otro archivo: src/terminal.rs es de la tarea 3 y src/app/** de la tarea 4."
       ],
-      "verify": ["cargo test --test pasteboard", "cargo test pasteboard", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test pasteboard",
+        "cargo test pasteboard",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 3,
       "title": "Abrir una pestaña de terminal ejecutando un comando",
       "wave": "B",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [
+        1
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "modify": ["src/terminal.rs", "tests/terminal.rs"]
+        "modify": [
+          "src/terminal.rs",
+          "tests/terminal.rs"
+        ]
       },
       "produces": "`terminal::run_here(dir, Some(cmd))` construyendo el comando correcto para los cuatro launchers, con los tests que lo fijan.",
       "detalle": [
@@ -128,19 +158,30 @@
         "Tests en tests/terminal.rs: los doce que ya hay siguen pasando con la firma nueva, más los nuevos: que el comando llega como argumento aparte en Ghostty, que una carpeta con comillas no se cuela en el AppleScript ni con comando ni sin él, que {cmd} se sustituye en el custom, y que un custom sin {cmd} avisa en vez de callarse.",
         "NO toques src/app/**, src/config.rs ni src/pasteboard.rs."
       ],
-      "verify": ["cargo test --test terminal", "cargo test terminal", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test terminal",
+        "cargo test terminal",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 4,
       "title": "Las tres teclas: «y» copiar, «C» Claude Code y «A» carpeta nueva",
       "wave": "C",
       "parallel": true,
-      "depends_on": [2, 3],
+      "depends_on": [
+        2,
+        3
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
         "create": [],
-        "modify": ["src/app/keys.rs", "src/app/operations.rs", "tests/operations.rs"]
+        "modify": [
+          "src/app/keys.rs",
+          "src/app/operations.rs",
+          "tests/operations.rs"
+        ]
       },
       "produces": "Las tres teclas conectadas y probadas, sin romper la invariante de que nada toca el disco sin diálogo aceptado.",
       "detalle": [
@@ -152,18 +193,27 @@
         "El toast de `y` y el título del diálogo son texto de interfaz: en inglés, como todo lo que acaba en pantalla.",
         "NO toques src/ui/** (es de la tarea 5), ni src/terminal.rs, ni src/pasteboard.rs, ni src/config.rs."
       ],
-      "verify": ["cargo test --test operations", "cargo test", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test operations",
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 5,
       "title": "Las tres teclas nuevas en el cuadro de atajos",
       "wave": "C",
       "parallel": true,
-      "depends_on": [1],
+      "depends_on": [
+        1
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "files": {
-        "modify": ["src/ui/modal.rs", "tests/ui_modal.rs"]
+        "modify": [
+          "src/ui/modal.rs",
+          "tests/ui_modal.rs"
+        ]
       },
       "produces": "El modal de `?` con las tres teclas nuevas y sin que ninguna fila se salga del cuadro.",
       "detalle": [
@@ -174,19 +224,31 @@
         "Actualiza tests/ui_modal.rs: el test que mide fila a fila que ninguna se pasa del interior del cuadro tiene que seguir cubriendo las filas nuevas, y añade la comprobación de que las tres teclas nuevas aparecen.",
         "NO toques src/app/**, src/config.rs ni ningún otro archivo."
       ],
-      "verify": ["cargo test --test ui_modal", "cargo test ui::", "cargo clippy --all-targets -- -D warnings"]
+      "verify": [
+        "cargo test --test ui_modal",
+        "cargo test ui::",
+        "cargo clippy --all-targets -- -D warnings"
+      ]
     },
     {
       "id": 6,
       "title": "--help, documentación, end-to-end y cierre",
       "wave": "D",
       "parallel": false,
-      "depends_on": [4, 5],
+      "depends_on": [
+        4,
+        5
+      ],
       "commit": true,
-      "status": "pending",
+      "status": "done",
       "owner": "orquestador",
       "files": {
-        "modify": ["src/main.rs", "README.md", "docs/context/README.md", "tasks.json"]
+        "modify": [
+          "src/main.rs",
+          "README.md",
+          "docs/context/README.md",
+          "tasks.json"
+        ]
       },
       "produces": "Suite verde, clippy limpio, binario de release ejercitado de verdad y documentación al día.",
       "detalle": [
@@ -197,7 +259,35 @@
         "README.md y docs/context/README.md en español, actualizados: los tres atajos nuevos, la tabla de archivos y líneas, la variable FM_CLAUDE, la tabla de cobertura y las decisiones no obvias que merezcan quedar escritas (por qué NSPasteboard y no osascript, por qué initial input y no command, por qué el módulo se llama pasteboard).",
         "Dejar tasks.json con todas las tareas en done y el bloque de resultado."
       ],
-      "verify": ["cargo test", "cargo clippy --all-targets -- -D warnings", "cargo build --release"]
+      "verify": [
+        "cargo test",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo build --release"
+      ]
     }
-  ]
+  ],
+  "completed": "2026-08-01",
+  "result": {
+    "tests": "214 pasando, 3 ignorados (eran 179 y 2)",
+    "clippy": "limpio con --all-targets -- -D warnings",
+    "release": "compila",
+    "e2e": [
+      "`C` sobre el binario de la rama: abrió una pestaña de Ghostty en la carpeta pedida, con un proceso `claude` de 21 s de vida dentro y la pestaña titulada «claude».",
+      "`y` con un PNG de nombre hostil (`una imagen \"rara\".png`): leído desde otro proceso, el file-url llega entero y escapado.",
+      "`y` con tres archivos: los tres, en el orden en que se marcaron; con uno inexistente entre ellos, dos y el aviso que lo cuenta.",
+      "`A` con `docs/2026/january`: el árbol entero creado de una pulsación.",
+      "El cuadro de atajos, volcado a 90x25: las tres teclas nuevas dentro del cuadro y ninguna fila partida."
+    ],
+    "hallazgos": [
+      "Lo que `writeObjects` deja en el portapapeles es una promesa que cumple el proceso escritor: copiando tres archivos y muriendo en el acto, solo sobrevivía uno. Se arregla escribiendo NSFilenamesPboardType a mano con setPropertyList, que copia los bytes al servidor en el momento. Medido: 1 de 3 con el escritor muerto, 3 de 3 manteniéndolo vivo un segundo.",
+      "El primer test de ese defecto pasaba en verde con el arreglo puesto y quitado: sobre un pasteboard con nombre propio el defecto no se reproduce. Lo cazó la verificación por mutación; ahora usa el portapapeles general y va #[ignore].",
+      "Ghostty: `command:` lanza el programa en lugar de la shell y no hereda el PATH de login (`command:\"claude\"` cerró la pestaña sin ejecutar nada). `initial input:` lo escribe en la shell de siempre, que es lo que deja la pestaña viva al salir de Claude.",
+      "No se pudo pilotar la TUI real desde fuera: el `send key` de Ghostty acepta el comando pero no entrega nada, y su `input text` va envuelto en bracketed paste. Queda anotado en docs/context §7 y §10.",
+      "Al cuadro de atajos le queda una sola línea de margen en una terminal de 90x25: dos filas más y la última vuelve a caerse fuera, en silencio.",
+      "`cargo fmt` no forma parte del flujo de este repositorio: sin rustfmt.toml reformatearía los 30 archivos, incluidos los que nadie ha tocado."
+    ],
+    "pendiente": [
+      "`tests/ui_panes.rs` y `tests/ui_modal.rs` usan «carpeta» y «archivo.txt» como datos de test. Es español anterior a esta rama y no se tocó para no ensuciar el diff."
+    ]
+  }
 }
