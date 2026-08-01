@@ -12,6 +12,13 @@
 //! that it opens the right dialog, with the names and sizes in sight and with
 //! the exact pending action; that the Trash really works was checked by hand.
 //! Everything else happens strictly inside a `TempDir`.
+//!
+//! `y` gets the same treatment, because the pasteboard is also outside the
+//! `TempDir`: the tests of `y` are built so that `copy_files` refuses before
+//! it clears anything, and the single one that does write says so on its own
+//! doc comment and leaves a path inside a `TempDir` there. What ends up on the
+//! pasteboard —the types, the paths, their order— is checked in
+//! `tests/pasteboard.rs`, on a pasteboard of its own.
 
 use std::fs;
 use std::path::Path;
@@ -28,6 +35,11 @@ fn key(c: char) -> AppEvent {
 }
 fn special(k: KeyCode) -> AppEvent {
     AppEvent::Key(KeyEvent::new(k, KeyModifiers::NONE))
+}
+/// An uppercase key as the terminal really delivers it, with the shift that
+/// produced it: the key map has to go on reading nothing but the character.
+fn shift(c: char) -> AppEvent {
+    AppEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT))
 }
 fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
@@ -318,6 +330,161 @@ fn creating_over_a_name_that_is_taken_says_so_and_touches_nothing() {
     );
 }
 
+// --- Creating a folder ------------------------------------------------------
+
+#[test]
+fn the_new_folder_dialog_asks_first_and_creates_nothing() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    match &app.mode {
+        Mode::Modal(Modal::Input { title, buffer, cursor, action }) => {
+            assert_eq!(title, "New folder");
+            assert_eq!(buffer, "", "the buffer starts out empty: there is nothing to correct");
+            assert_eq!(*cursor, 0);
+            match action {
+                PendingAction::CreateDir(dir) => assert_eq!(dir.as_path(), d.path()),
+                other => panic!("it should be creating inside cwd: {other:?}"),
+            }
+        }
+        other => panic!("it should have opened the input modal: {other:?}"),
+    }
+
+    type_text(&mut app, "docs");
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "nothing has been created yet");
+}
+
+#[test]
+fn escape_cancels_the_new_folder_without_touching_the_disk() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    type_text(&mut app, "docs");
+    app.on_event(special(KeyCode::Esc));
+
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "the folder is still empty");
+}
+
+/// The whole reason `A` exists: the name is typed with no slash and what comes
+/// out is a folder, not a file. The rule stops being something to remember.
+#[test]
+fn the_new_folder_dialog_creates_a_folder_out_of_a_bare_name() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    type_text(&mut app, "docs");
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(d.path().join("docs").is_dir(), "a folder, and not a file called \"docs\"");
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(app.selected().unwrap().name, "docs", "and the cursor is sitting on it");
+    assert_eq!(toast_text(&app), "Created \"docs/\"");
+}
+
+/// A slash typed out of habit changes nothing: the dialog already knew it was
+/// making a folder, and the toast does not echo back a doubled slash.
+#[test]
+fn a_slash_typed_in_the_new_folder_dialog_is_not_doubled() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    type_text(&mut app, "docs/");
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(d.path().join("docs").is_dir());
+    assert_eq!(toast_text(&app), "Created \"docs/\"");
+}
+
+/// What `A` inherits from `ops::create` for free: a whole branch in one
+/// keypress. The cursor lands on the outermost one, which is the one the
+/// middle column really shows.
+#[test]
+fn the_new_folder_dialog_makes_the_folders_on_the_way() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    type_text(&mut app, "docs/2026/enero");
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(d.path().join("docs/2026/enero").is_dir(), "the three of them, in a single keypress");
+    assert_eq!(app.selected().unwrap().name, "docs", "the cursor lands on what can be seen");
+    assert_eq!(toast_text(&app), "Created \"docs/2026/enero/\"");
+}
+
+/// `Tab` picks extensions in the dialog that makes files and only in it:
+/// offering ".md" where only folders are made is not what anybody was asking
+/// for by pressing it. The other half of this is
+/// `creating_asks_first_and_tab_picks_the_extension`, which watches that the
+/// file dialog goes on doing it.
+#[test]
+fn tab_adds_no_extension_in_the_new_folder_dialog() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    type_text(&mut app, "notes");
+    app.on_event(special(KeyCode::Tab));
+    match &app.mode {
+        Mode::Modal(Modal::Input { buffer, cursor, .. }) => {
+            assert_eq!(buffer, "notes", "the name has not been touched");
+            assert_eq!(*cursor, 5, "nor the cursor");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    app.on_event(special(KeyCode::Enter));
+    assert!(d.path().join("notes").is_dir(), "and what gets made is a folder called \"notes\"");
+}
+
+/// An empty name creates nothing and says why, in the same words the "New
+/// file" dialog uses for the very same gesture: the slash `A` adds is not
+/// added to a name that is not there.
+#[test]
+fn an_empty_name_creates_no_folder_and_says_so() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    app.on_event(shift('A'));
+    app.on_event(special(KeyCode::Enter));
+
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "the folder is still empty");
+    assert_eq!(toast_text(&app), "Could not create: invalid name: \"\"");
+}
+
+/// `..` is not a way out of the folder being looked at: the same rule that
+/// refuses that name when renaming refuses it here, and nothing appears
+/// anywhere.
+#[test]
+fn a_folder_named_dot_dot_creates_nothing() {
+    let d = TempDir::new().unwrap();
+    let inside = d.path().join("here");
+    fs::create_dir(&inside).unwrap();
+
+    let (mut app, _rx) = app_in(&inside);
+    app.on_event(shift('A'));
+    type_text(&mut app, "..");
+    app.on_event(special(KeyCode::Enter));
+
+    assert_eq!(fs::read_dir(&inside).unwrap().count(), 0, "nothing inside");
+    assert_eq!(
+        fs::read_dir(d.path()).unwrap().count(),
+        1,
+        "and nothing outside either: only the folder we were standing in"
+    );
+    assert!(
+        toast_text(&app).starts_with("Could not create"),
+        "and it says why: {}",
+        toast_text(&app)
+    );
+}
+
 // --- A terminal here --------------------------------------------------------
 
 /// `t` is behind `spawn_terminal` for the same reason `l` is behind
@@ -335,6 +502,24 @@ fn the_terminal_key_launches_nothing_with_the_flag_off() {
 
     assert!(matches!(app.mode, Mode::Normal));
     assert!(app.toast.is_none(), "there is nothing to say: {}", toast_text(&app));
+}
+
+/// `C` is that same tab with Claude Code running in it, and it is behind the
+/// same flag for the same reason. With the flag off it is inert too: it
+/// launches nothing, says nothing, opens no dialog and changes nothing on the
+/// disk. That it really starts Claude Code was checked by hand.
+#[test]
+fn the_claude_key_launches_nothing_with_the_flag_off() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+    let (mut app, _rx) = app_in(d.path());
+    assert!(!app.spawn_terminal, "the suite turns it off");
+
+    assert!(matches!(app.on_event(shift('C')), Flow::Continue));
+
+    assert!(matches!(app.mode, Mode::Normal), "it opens no dialog");
+    assert!(app.toast.is_none(), "there is nothing to say: {}", toast_text(&app));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1, "and the disk is as it was");
 }
 
 // --- Trash ------------------------------------------------------------------
@@ -489,6 +674,78 @@ fn escape_does_not_close_the_progress_bar() {
         matches!(app.mode, Mode::Modal(Modal::Progress { .. })),
         "the bar stays up: there is nothing to cancel yet"
     );
+}
+
+// --- Copying to the system pasteboard ---------------------------------------
+
+#[test]
+fn copying_with_nothing_to_copy_opens_no_dialog_and_says_so() {
+    let d = TempDir::new().unwrap();
+    let (mut app, _rx) = app_in(d.path());
+
+    assert!(matches!(app.on_event(key('y')), Flow::Continue));
+
+    assert!(matches!(app.mode, Mode::Normal), "copying opens no dialog");
+    assert_eq!(toast_text(&app), "Nothing to copy");
+}
+
+/// The difference with `x` in one test: cutting consumes what it took and
+/// copying consumes nothing, so the marks are still there afterwards. The two
+/// marked paths are removed behind the application's back —which is what a
+/// stale listing looks like— so that `copy_files` refuses before clearing
+/// anything: this test does not touch the pasteboard of whoever runs it.
+#[test]
+fn copying_keeps_the_marks_and_reports_the_failure_in_a_toast() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+    fs::write(d.path().join("b.txt"), b"x").unwrap();
+
+    let (mut app, _rx) = app_in(d.path());
+    app.on_event(key(' '));
+    app.on_event(key(' '));
+    assert_eq!(app.marks.len(), 2);
+    fs::remove_file(d.path().join("a.txt")).unwrap();
+    fs::remove_file(d.path().join("b.txt")).unwrap();
+
+    app.on_event(key('y'));
+
+    assert!(matches!(app.mode, Mode::Normal), "copying opens no dialog");
+    assert_eq!(app.marks.len(), 2, "copying consumes nothing: the marks stay where they were");
+    assert!(
+        toast_text(&app).starts_with("Could not copy"),
+        "and a failure is a toast, never a panic: {}",
+        toast_text(&app)
+    );
+}
+
+/// The only test in the suite that writes to the real pasteboard, and it is
+/// here because the figure in the toast cannot be seen any other way: what it
+/// leaves there is a path inside a `TempDir`, and what gets written —the
+/// types, the paths, their order— is checked in `tests/pasteboard.rs` against
+/// a pasteboard of its own.
+///
+/// What is watched here is the count. Two marked, one of them removed behind
+/// the application's back, and the toast says one and names the one that was
+/// left out: a copy that silently dropped a file must not read exactly like a
+/// copy that took everything.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_copy_counts_what_made_it_and_not_what_was_asked_for() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("a.txt"), b"x").unwrap();
+    fs::write(d.path().join("b.txt"), b"x").unwrap();
+
+    let (mut app, _rx) = app_in(d.path());
+    app.on_event(key(' '));
+    app.on_event(key(' '));
+    assert_eq!(app.marks.len(), 2);
+    fs::remove_file(d.path().join("b.txt")).unwrap();
+
+    app.on_event(key('y'));
+
+    assert_eq!(toast_text(&app), "1 copied to the clipboard, 1 no longer on disk");
+    assert_eq!(app.marks.len(), 2, "and the marks are still there");
+    assert!(d.path().join("a.txt").exists(), "copying takes nothing away");
 }
 
 // --- Cut and paste ----------------------------------------------------------
