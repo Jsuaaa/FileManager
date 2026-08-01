@@ -5,6 +5,7 @@ use unicode_width::UnicodeWidthStr;
 use fm::app::{Modal, PendingAction, Severity};
 use fm::config::{HELP_KEY_WIDTH, MODAL_WIDTH_HELP};
 use fm::ui::modal::{centered, help_lines, render_modal};
+use fm::ui::theme::SPINNER;
 
 fn text(t: &Terminal<TestBackend>) -> String {
     let buf = t.backend().buffer();
@@ -15,12 +16,38 @@ fn text(t: &Terminal<TestBackend>) -> String {
         .join("\n")
 }
 
+/// Draws `modal` on a terminal of its own and returns what came out. A fresh
+/// backend per draw and not a reused one: `render_modal` only wipes the
+/// rectangle of the box, so a second draw over the same terminal leaves the
+/// borders of the first one lying around and a test comparing two renders would
+/// be reading both at once.
+fn render(w: u16, h: u16, modal: &Modal) -> String {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), modal)).unwrap();
+    text(&t)
+}
+
+/// How many rows the drawn box takes up, corner to corner. A box that is taller
+/// than its twin is a box whose text needed more rows than the one it was
+/// given.
+fn box_height(out: &str) -> usize {
+    let top = out.lines().position(|l| l.contains('╭')).expect("the box has no top border");
+    let bottom = out.lines().position(|l| l.contains('╰')).expect("the box has no bottom border");
+    bottom - top + 1
+}
+
 /// A key and its action as one rendered row: the key padded out to its column
 /// and the action right behind it. Looking for this instead of for the two
 /// pieces apart is what proves they came out on the same row, which is the
 /// only thing the table has to say.
 fn help_row(key: &str, action: &str) -> String {
     format!("{key}{}{action}", " ".repeat(HELP_KEY_WIDTH - key.width()))
+}
+
+/// The same idea for the choice dialog: its key column is four wide and the key
+/// is always a single character, so three blanks separate the two.
+fn choice_row(key: char, action: &str) -> String {
+    format!("{key}   {action}")
 }
 
 /// Which screen column `needle` starts at inside `line`, counted in characters
@@ -144,6 +171,104 @@ fn permanent_deletion_of_many_says_how_many_are_left_out_of_the_list() {
     );
 }
 
+/// The dialog `T` and `C` open is settled with a single keystroke, so every
+/// option has to come out with the key that picks it on the same row: a box
+/// listing "split right" without saying anywhere that `l` is what asks for it
+/// is a riddle and not a choice. `esc` gets its own line for the same reason —
+/// backing out has to be as easy to find as going ahead.
+#[test]
+fn the_choice_modal_draws_every_option_with_the_key_that_picks_it() {
+    let modal = Modal::Choice {
+        title: "Open terminal here".into(),
+        options: vec![
+            ('t', "new tab".into()),
+            ('l', "split right".into()),
+            ('j', "split down".into()),
+        ],
+        picked: None,
+        action: PendingAction::OpenTerminal { dir: "/x".into(), command: None },
+    };
+    let out = render(70, 20, &modal);
+
+    assert!(out.contains("Open terminal here"), "the title says what is being asked: {out}");
+    for (key, action) in [('t', "new tab"), ('l', "split right"), ('j', "split down")] {
+        assert!(
+            out.contains(&choice_row(key, action)),
+            "\"{key}\" and \"{action}\" do not come out on the same row: {out}"
+        );
+    }
+    assert!(out.contains("esc cancel"), "it says how to back out: {out}");
+    // Every other dialog in the application is accepted with Enter and this one
+    // is not: the key that picks is the key that confirms. Offering an Enter
+    // that does nothing would be one more thing to try before finding that out.
+    assert!(!out.contains("enter confirm"), "it offers an Enter that does nothing: {out}");
+}
+
+/// What is on screen while a command runs is the whole of what is known about
+/// it: the shell says nothing about how far along it is, so the box has to
+/// carry the command being waited on —or there is no telling which one it is—
+/// and the way to stop it.
+#[test]
+fn the_running_modal_shows_the_command_it_is_waiting_on() {
+    let out = render(70, 20, &Modal::Running { command: "cargo test --all".into(), frames: 0 });
+
+    assert!(out.contains("Running"), "the title says what is going on: {out}");
+    assert!(out.contains("cargo test --all"), "and the command is there, whole: {out}");
+    assert!(out.contains(SPINNER[0]), "the spinner is drawn: {out}");
+    assert!(out.contains("esc cancel"), "and it says the command can be stopped: {out}");
+}
+
+/// The spinner is the only thing on that box that moves, and a still one reads
+/// exactly like a hung application — which is the misreading the box exists to
+/// prevent.
+#[test]
+fn the_spinner_of_a_running_command_turns_with_the_frames() {
+    let draw =
+        |frames: usize| render(70, 20, &Modal::Running { command: "sleep 30".into(), frames });
+
+    // `frames` is the only thing that differs between these two draws, so if
+    // the screen comes out the same the tick is counting for nothing.
+    assert_ne!(draw(0), draw(3), "the spinner does not move when `frames` advances");
+
+    // And it has to keep turning after the tenth frame: `frames` only ever
+    // grows, and an index walking off the end of `SPINNER` would panic on
+    // whoever is waiting for their command, not on this suite.
+    let several_turns = SPINNER.len() * 4 + 2;
+    assert_eq!(draw(2), draw(several_turns), "the spinner does not come back round");
+}
+
+/// A command is as long as whoever typed it wanted it to be —a pipeline, a
+/// `find` with a dozen flags— and left to `Wrap` it would spread over four rows
+/// and make the box taller for as long as it runs, moving under the eyes of the
+/// person waiting for it to end. So it is cut to the row it has, and the cut is
+/// said with an ellipsis instead of stopping mid-flag as if that were all there
+/// was to it.
+#[test]
+fn a_command_too_long_for_the_box_is_cut_instead_of_making_it_grow() {
+    let short = render(70, 20, &Modal::Running { command: "ls".into(), frames: 0 });
+    let long = render(
+        70,
+        20,
+        &Modal::Running {
+            command: format!("cargo build --release {}", "--a-very-long-flag ".repeat(20)),
+            frames: 0,
+        },
+    );
+
+    assert_eq!(
+        box_height(&long),
+        box_height(&short),
+        "a long command grew the box from {} rows to {}: {long}",
+        box_height(&short),
+        box_height(&long)
+    );
+    assert!(
+        long.contains("cargo build --release"),
+        "the head of the command —the part that says which one it is— did not survive: {long}"
+    );
+    assert!(long.contains('…'), "the command was cut without saying so: {long}");
+}
+
 // A terminal of 90×25 is an ordinary one, and the whole help has to fit in it:
 // the box is as tall as the table plus its border, so growing the table pushes
 // the bottom of the box past the screen and `draw_modal` clips it —in silence,
@@ -152,19 +277,29 @@ fn permanent_deletion_of_many_says_how_many_are_left_out_of_the_list() {
 // need, and what got left out was the end of the table: the row that tells the
 // Trash apart from irreversible deletion, and the one saying how to quit.
 //
-// Both ends are watched over here: "delete forever", in the middle of the
-// table, and the last row of all, "q ^c quit". Adding a section without
-// looking at this assertion is exactly how something gets pushed out of the
-// box again.
+// Every row is checked and not just the two ends: what got clipped last time
+// was the tail of the table, but the row that runs out of room next is whichever
+// one a new section pushes over the edge, and only looking at all of them finds
+// it. "delete forever" —the middle— and "q ^c quit" —the very last— are still
+// named on their own, because those two are what got lost the first time and a
+// failure that says so by name is worth more than one that says a row is
+// missing.
 //
-// The room left over is one line: the table is twenty lines and the box holds
-// twenty-one at this size, so two more rows and the last one is gone again.
+// There is no room left over: the table is twenty-one rows and the box holds
+// exactly twenty-one at this size, so one more row and the last one is gone
+// again. `the_help_table_leaves_no_room_to_spare_in_a_normal_terminal` measures
+// that margin.
 #[test]
 fn the_help_fits_whole_in_a_normal_terminal() {
-    let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
-    t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
+    let out = render(90, 25, &Modal::Help);
 
-    let out = text(&t);
+    for line in help_lines() {
+        let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        if row.trim().is_empty() {
+            continue;
+        }
+        assert!(out.contains(&row), "the row \"{row}\" did not make it onto the screen: {out}");
+    }
     assert!(
         out.contains(&help_row("D", "delete forever")),
         "the help got cut short in the middle: {out}"
@@ -172,6 +307,27 @@ fn the_help_fits_whole_in_a_normal_terminal() {
     assert!(
         out.contains(&help_row("q  ^c", "quit")),
         "the last row of the help fell outside the box: {out}"
+    );
+}
+
+/// The margin, measured against the box that actually gets drawn instead of
+/// against the formula in `draw_modal`, which is the part that can be wrong.
+/// The table has grown until it fills the box to the last row, so the next
+/// person to add a shortcut gets a number in their face —how many rows the
+/// table needs and how many fit— rather than a silently clipped "q ^c quit",
+/// which is how this went unnoticed the first time.
+#[test]
+fn the_help_table_leaves_no_room_to_spare_in_a_normal_terminal() {
+    let out = render(90, 25, &Modal::Help);
+
+    let inside = box_height(&out) - 2; // the two border rows are not the table
+    let rows = help_lines().len();
+    assert!(
+        rows <= inside,
+        "the table is {rows} rows and only {inside} fit inside the box at 90×25: \
+         the last {} would be clipped without a word. Shorten a section or take a row \
+         out before adding another one.\n{out}",
+        rows - inside
     );
 }
 
@@ -187,6 +343,24 @@ fn the_help_announces_the_three_new_keys() {
     let out = text(&t);
     let new_keys = [("A", "new folder"), ("y", "copy to clipboard"), ("C", "Claude Code here")];
     for (key, action) in new_keys {
+        assert!(
+            out.contains(&help_row(key, action)),
+            "\"{key}\" and \"{action}\" do not come out on the same row: {out}"
+        );
+    }
+}
+
+/// `t` stopped opening a terminal —it runs a command inside `fm` now— and the
+/// tab moved to `T`. This table is the only place that says so, so the three
+/// rows are looked for whole, key and action together: a table that still read
+/// "t  terminal here" would go on sending everyone to the key that no longer
+/// does it, and one that says "t" in one place and "run command" in another
+/// says nothing at all.
+#[test]
+fn the_help_announces_the_command_key_and_the_two_terminal_ones() {
+    let out = render(90, 25, &Modal::Help);
+
+    for (key, action) in [("t", "run command"), ("T", "terminal here"), ("C", "Claude Code here")] {
         assert!(
             out.contains(&help_row(key, action)),
             "\"{key}\" and \"{action}\" do not come out on the same row: {out}"
