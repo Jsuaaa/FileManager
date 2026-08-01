@@ -3,7 +3,7 @@ use ratatui::backend::TestBackend;
 use unicode_width::UnicodeWidthStr;
 
 use fm::app::{Modal, PendingAction, Severity};
-use fm::config::MODAL_WIDTH_HELP;
+use fm::config::{HELP_KEY_WIDTH, MODAL_WIDTH_HELP};
 use fm::ui::modal::{centered, help_lines, render_modal};
 
 fn text(t: &Terminal<TestBackend>) -> String {
@@ -13,6 +13,22 @@ fn text(t: &Terminal<TestBackend>) -> String {
         .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A key and its action as one rendered row: the key padded out to its column
+/// and the action right behind it. Looking for this instead of for the two
+/// pieces apart is what proves they came out on the same row, which is the
+/// only thing the table has to say.
+fn help_row(key: &str, action: &str) -> String {
+    format!("{key}{}{action}", " ".repeat(HELP_KEY_WIDTH - key.width()))
+}
+
+/// Which screen column `needle` starts at inside `line`, counted in characters
+/// and not in bytes: the border of the box is drawn with multi-byte glyphs, and
+/// a byte offset would place every column two or three positions too far right.
+fn column_of(line: &str, needle: &str) -> usize {
+    let byte = line.find(needle).expect("the row does not contain what was looked for");
+    line[..byte].chars().count()
 }
 
 #[test]
@@ -140,19 +156,107 @@ fn permanent_deletion_of_many_says_how_many_are_left_out_of_the_list() {
 // table, and the last row of all, "q ^c quit". Adding a section without
 // looking at this assertion is exactly how something gets pushed out of the
 // box again.
+//
+// The room left over is one line: the table is twenty lines and the box holds
+// twenty-one at this size, so two more rows and the last one is gone again.
 #[test]
 fn the_help_fits_whole_in_a_normal_terminal() {
     let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
     t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
 
     let out = text(&t);
-    assert!(out.contains("delete forever"), "the help got cut short: {out}");
-    assert!(out.contains("^c"), "the last line of the help fell outside the box: {out}");
-    assert!(out.contains("quit"), "the last line of the help fell outside the box: {out}");
+    assert!(
+        out.contains(&help_row("D", "delete forever")),
+        "the help got cut short in the middle: {out}"
+    );
+    assert!(
+        out.contains(&help_row("q  ^c", "quit")),
+        "the last row of the help fell outside the box: {out}"
+    );
+}
+
+/// The three keys this branch adds are announced by the same table as the rest:
+/// a key nobody can find is a key that does not exist. And they are looked for
+/// as a whole row, key and action together, because a table that says "y" in
+/// one place and "copy to clipboard" in another says nothing.
+#[test]
+fn the_help_announces_the_three_new_keys() {
+    let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
+
+    let out = text(&t);
+    let new_keys = [("A", "new folder"), ("y", "copy to clipboard"), ("C", "Claude Code here")];
+    for (key, action) in new_keys {
+        assert!(
+            out.contains(&help_row(key, action)),
+            "\"{key}\" and \"{action}\" do not come out on the same row: {out}"
+        );
+    }
+}
+
+/// "FILES" has eight rows against the six of "MOVE", so its last two are drawn
+/// with an empty left half —a case the table had never been through before
+/// this branch—. The action of those two has to land on the same column as the
+/// six above them: dropped back to the start of the row they would read as
+/// rows of "MOVE" with a very long key, and the two columns would stop meaning
+/// anything.
+#[test]
+fn the_rows_with_an_empty_left_half_stay_in_their_column() {
+    let mut t = Terminal::new(TestBackend::new(90, 25)).unwrap();
+    t.draw(|f| render_modal(f, f.area(), &Modal::Help)).unwrap();
+    let out = text(&t);
+
+    // The whole cell is what gets looked for, key included, and not the action
+    // on its own: "cut" also reads inside the "Shortcuts" of the title, and the
+    // column that came back was the title's.
+    let files = [
+        ("a", "new file"),
+        ("A", "new folder"),
+        ("r", "rename"),
+        ("y", "copy to clipboard"),
+        ("x", "cut"),
+        ("p", "paste here"),
+        ("d", "move to Trash"),
+        ("D", "delete forever"),
+    ];
+    let columns: Vec<(&str, usize)> = files
+        .iter()
+        .map(|(key, action)| {
+            let cell = help_row(key, action);
+            let row = out
+                .lines()
+                .find(|l| l.contains(&cell))
+                .unwrap_or_else(|| panic!("the \"{action}\" row is not on screen: {out}"));
+            (*action, column_of(row, &cell))
+        })
+        .collect();
+
+    let (_, first) = columns[0];
+    for (action, column) in &columns {
+        assert_eq!(
+            *column, first,
+            "\"{action}\" starts at column {column} and \"new file\" at {first}: \
+             the right-hand column of the table is no longer a column"
+        );
+    }
+}
+
+/// Trailing blanks are width that `Wrap` counts with nothing in it to read: a
+/// row padded past its last word is a row that much closer to being split in
+/// two, which is the one thing this table cannot afford.
+#[test]
+fn no_row_of_the_help_ends_in_a_blank() {
+    for line in help_lines() {
+        let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            !row.ends_with(' '),
+            "the row \"{row}\" ends in a blank: width that `Wrap` counts and nobody reads"
+        );
+    }
 }
 
 /// The table is read by looking for a heading, not by reading it end to end:
-/// the six of them are what turns a list of twenty-four keys into something
+/// the six of them are what turns a list of twenty-seven keys into something
 /// you can scan. If one is missing, its keys are still there but nobody is
 /// going to find them.
 #[test]
